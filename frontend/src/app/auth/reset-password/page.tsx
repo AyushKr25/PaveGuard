@@ -41,7 +41,10 @@ export default function ResetPasswordPage() {
     try {
       const { error } = await updatePassword(password);
       if (error) throw error;
-      toast({ title: 'Password updated', description: 'You can now sign in with your new password.' });
+      // Revoke every refresh token, including a possible attacker's session,
+      // before sending the user back to a clean login.
+      await createBrowserSupabaseClient().auth.signOut({ scope: 'global' });
+      toast({ title: 'Password updated', description: 'All sessions were signed out. Sign in with your new password.' });
       router.push('/auth/login');
     } catch (error) {
       toast({

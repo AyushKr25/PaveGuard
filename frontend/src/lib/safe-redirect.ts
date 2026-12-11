@@ -1,0 +1,40 @@
+/**
+ * Restrict post-auth redirects to same-origin relative paths.
+ *
+ * The auth callback receives `?next=` from the URL. Building a redirect from
+ * it without validation allows `//evil.example` or `https://evil.example`
+ * open redirects, which are commonly used in phishing after a real login.
+ */
+export function safeRedirectPath(
+  value: string | null | undefined,
+  fallback = '/dashboard'
+): string {
+  if (!value) return fallback;
+
+  // Percent-decode first so encoded backslashes/slashes cannot slip through.
+  let decoded = value;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return fallback;
+  }
+
+  if (
+    !decoded.startsWith('/') ||
+    decoded.startsWith('//') ||
+    decoded.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(decoded)
+  ) {
+    return fallback;
+  }
+
+  // Resolve against a fixed origin: anything that escapes it is rejected.
+  try {
+    const resolved = new URL(decoded, 'https://paveguard.invalid');
+    if (resolved.origin !== 'https://paveguard.invalid') return fallback;
+  } catch {
+    return fallback;
+  }
+
+  return value;
+}

@@ -1,0 +1,46 @@
+import { NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+import { isAuthError, requireRole } from '@/lib/api-auth';
+
+// ADMIN-only platform settings (system_settings key/value store).
+export async function GET(request: NextRequest) {
+  const auth = await requireRole(request, 'ADMIN');
+  if (isAuthError(auth)) return auth.error;
+
+  const { data, error } = await auth.supabase
+    .from('system_settings')
+    .select('id, key, value, description, is_public, updated_at')
+    .order('key');
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ settings: data || [] });
+}
+
+export async function PATCH(request: NextRequest) {
+  const auth = await requireRole(request, 'ADMIN');
+  if (isAuthError(auth)) return auth.error;
+
+  const body = await request.json().catch(() => null);
+  const { key, value, description, is_public } = body || {};
+  if (!key || value === undefined) {
+    return NextResponse.json({ error: 'key and value are required' }, { status: 400 });
+  }
+
+  const { data, error } = await auth.supabase
+    .from('system_settings')
+    .upsert(
+      {
+        key,
+        value,
+        ...(description !== undefined ? { description } : {}),
+        ...(is_public !== undefined ? { is_public } : {}),
+        // updated_at is maintained by the handle_updated_at() trigger.
+      },
+      { onConflict: 'key' },
+    )
+    .select()
+    .single();
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ setting: data });
+}

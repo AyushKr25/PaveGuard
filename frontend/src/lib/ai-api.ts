@@ -14,17 +14,15 @@ import type {
 } from '@/types';
 
 // Default to the same-origin proxy so the AI service secret stays server-side.
-// Set NEXT_PUBLIC_AI_API_URL to a full URL only for direct trusted access.
+// Direct access to the AI service is not supported from the browser: the
+// service secret must never be shipped in a client bundle.
 const AI_API_URL = process.env.NEXT_PUBLIC_AI_API_URL || '/api/ai';
-const AI_SERVICE_SECRET = process.env.AI_SERVICE_SECRET;
 
 class AIApiClient {
   private baseUrl: string;
-  private secret: string | undefined;
 
-  constructor(baseUrl: string, secret?: string) {
+  constructor(baseUrl: string) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
-    this.secret = secret;
   }
 
   private async request<T>(
@@ -35,10 +33,6 @@ class AIApiClient {
       'Content-Type': 'application/json',
       ...options.headers,
     };
-
-    if (this.secret) {
-      (headers as Record<string, string>)['X-AI-Service-Secret'] = this.secret;
-    }
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, {
       ...options,
@@ -57,15 +51,9 @@ class AIApiClient {
     endpoint: string,
     formData: FormData
   ): Promise<T> {
-    const headers: HeadersInit = {};
-    if (this.secret) {
-      headers['X-AI-Service-Secret'] = this.secret;
-    }
-
     const response = await fetch(`${this.baseUrl}${endpoint}`, {
       method: 'POST',
       body: formData,
-      headers,
     });
 
     if (!response.ok) {
@@ -165,7 +153,7 @@ class AIApiClient {
 }
 
 // Singleton instance
-export const aiApi = new AIApiClient(AI_API_URL, AI_SERVICE_SECRET);
+export const aiApi = new AIApiClient(AI_API_URL);
 
 // Standalone wrappers used by detection pages
 export async function predictImage(request: ImageDetectionRequest): Promise<AIResponse> {

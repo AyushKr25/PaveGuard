@@ -8,9 +8,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-async def load_image_from_upload(file: UploadFile) -> np.ndarray:
-    """Load image from uploaded file"""
-    content = await file.read()
+async def load_image_from_upload(file: UploadFile, max_bytes: Optional[int] = None) -> np.ndarray:
+    """Load image from uploaded file, optionally enforcing a byte limit."""
+    content = await file.read(-1 if max_bytes is None else max_bytes + 1)
+    if max_bytes is not None and len(content) > max_bytes:
+        raise ValueError("File too large")
     nparr = np.frombuffer(content, np.uint8)
     image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     

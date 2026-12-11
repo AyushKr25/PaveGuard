@@ -5,7 +5,7 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type SeverityLevel = 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
-export type UserRole = 'USER' | 'ADMIN';
+export type UserRole = 'USER' | 'MANAGER' | 'ADMIN';
 
 type Profile = {
   id: string;

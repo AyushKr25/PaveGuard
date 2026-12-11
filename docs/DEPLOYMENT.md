@@ -73,7 +73,7 @@ Add in Vercel Project Settings → Environment Variables:
 # Public (NEXT_PUBLIC_*)
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-anon-key
-NEXT_PUBLIC_AI_API_URL=https://your-ai-service.domain.com
+NEXT_PUBLIC_AI_API_URL=/api/ai
 NEXT_PUBLIC_MAP_TILE_URL=https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png
 NEXT_PUBLIC_APP_URL=https://your-domain.vercel.app
 NEXT_PUBLIC_ENABLE_DEMO_MODE=false
@@ -81,8 +81,13 @@ NEXT_PUBLIC_ENABLE_DEMO_MODE=false
 # Private (Server-only)
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 AI_SERVICE_SECRET=your-ai-service-secret
+AI_SERVICE_URL=https://your-ai-service.domain.com
 INTERNAL_API_SECRET=your-internal-secret
 ```
+
+`NEXT_PUBLIC_AI_API_URL` must stay `/api/ai`: the browser calls the
+authenticated Next.js proxy, which injects `AI_SERVICE_SECRET`. Never put the
+AI service URL or secret in a `NEXT_PUBLIC_*` variable.
 
 ### Build Settings
 - Framework Preset: Next.js
@@ -366,7 +371,10 @@ supabase start
 ### Custom Domain (AI Service)
 1. Configure DNS A/CNAME record
 2. Set up SSL (Let's Encrypt via reverse proxy)
-3. Update `NEXT_PUBLIC_AI_API_URL` and `AI_CORS_ORIGINS`
+3. Update the server-only `AI_SERVICE_URL` on Vercel and `AI_CORS_ORIGINS` on the AI service
+4. Keep `NEXT_PUBLIC_AI_API_URL=/api/ai`; browsers must go through the authenticated proxy
+5. If possible, restrict the AI service firewall to the frontend server, so the
+   payload endpoints are not reachable from the public internet even with the secret
 
 ---
 

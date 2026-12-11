@@ -48,6 +48,10 @@ Thumbs.db
 
 # Supabase
 .supabase/
+supabase/.temp/
+
+# Local review notes (not part of the app or security evidence)
+review.txt
 
 # AI Service
 ai-service/__pycache__/

@@ -39,8 +39,15 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'spai-auth',
+      version: 2,
       storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({ user: state.user, session: state.session }),
+      // Never duplicate Supabase access/refresh tokens in localStorage.
+      // They stay in memory only; the Supabase client owns persistence.
+      partialize: (state) => ({ user: state.user }),
+      migrate: (persisted) => {
+        const state = (persisted ?? {}) as Partial<AuthState>;
+        return { user: state.user ?? null, session: null, isLoading: true } as AuthState;
+      },
     }
   )
 );

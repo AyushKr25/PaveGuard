@@ -1,4 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createServerSupabaseClient, createServiceSupabaseClient } from '@/lib/supabase-server';
+import { isAllowedAiRequest } from '@/lib/ai-proxy-policy';
+
+// The proxy injects the AI service secret, so it must never be callable
+// anonymously. Accept either the browser's Supabase session cookie or a
+// Bearer token verified with Supabase Auth.
+async function getAuthenticatedUserId(request: NextRequest): Promise<string | null> {
+  try {
+    const supabase = createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) return user.id;
+  } catch {
+    // Fall through to Bearer authentication.
+  }
+
+  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  try {
+    const supabase = createServiceSupabaseClient();
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    return !error && user ? user.id : null;
+  } catch {
+    return null;
+  }
+}
 
 // Server-side proxy to the FastAPI AI service. The AI_SERVICE_SECRET is
 // injected here so it never reaches the browser. The frontend calls
@@ -9,7 +34,7 @@ import { NextRequest, NextResponse } from 'next/server';
 // environment or use pre-signed storage uploads.
 
 const AI_SERVICE_URL =
-  process.env.AI_SERVICE_URL || 'http://localhost:8000';
+  (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -25,6 +50,16 @@ const HOP_BY_HOP = new Set([
 ]);
 
 async function forward(request: NextRequest, path: string[]) {
+  const userId = await getAuthenticatedUserId(request);
+  if (!userId) {
+    return NextResponse.json({ detail: 'Authentication required' }, { status: 401 });
+  }
+
+  if (!isAllowedAiRequest(request.method, path)) {
+    // Do not reveal which AI-service routes exist.
+    return NextResponse.json({ detail: 'Not found' }, { status: 404 });
+  }
+
   const target = `${AI_SERVICE_URL}/${path.join('/')}${request.nextUrl.search}`;
 
   const headers = new Headers();
@@ -35,9 +70,16 @@ async function forward(request: NextRequest, path: string[]) {
   });
 
   const secret = process.env.AI_SERVICE_SECRET;
+  // Never trust caller-supplied identity/secret headers.
+  headers.delete('x-ai-service-secret');
+  headers.delete('x-user-id');
   if (secret) {
     headers.set('X-AI-Service-Secret', secret);
   }
+  // Never forward the user's Supabase token to the AI service. The verified
+  // user ID is safe only because the AI service also requires our secret.
+  headers.delete('authorization');
+  headers.set('X-User-Id', userId);
 
   const method = request.method.toUpperCase();
   const body = method === 'GET' || method === 'HEAD' ? undefined : await request.arrayBuffer();
@@ -79,11 +121,6 @@ export async function GET(request: NextRequest, { params }: Params) {
 }
 
 export async function POST(request: NextRequest, { params }: Params) {
-  const { path } = await params;
-  return forward(request, path);
-}
-
-export async function DELETE(request: NextRequest, { params }: Params) {
   const { path } = await params;
   return forward(request, path);
 }

@@ -50,10 +50,39 @@ recall AND precision clearly dominate, then retune conf (likely 0.15-0.20) with 
 - Watchdog runs detached AND as scheduled task 'PaveGuard-TrainWatchdog' (every 5 min,
   battery-allowed, unlimited runtime, lockfile single-instance). If both die, relaunch
   with the manual resume command below, or `schtasks /Run /TN PaveGuard-TrainWatchdog`.
-- Position: training was **stopped intentionally on 2026-11-10 22:41 at epoch 22** (val mAP50 0.639,
-  mAP50-95 0.303) at the user's request (watchdog task kept opening PowerShell windows).
-  `last.pt` = epoch 22 end; `best.pt` = epoch 22 (best val so far). The epoch-17 interim model
-  is deployed to the app; re-deploy epoch-22+ best.pt when resuming/finishing.
+- Position: **TRAINING COMPLETE 2026-12-10 20:40 — all 45 epochs finished** (fourth resume,
+  PID 49016, ran epoch 37 → 45 without interruption). Log: `TRAINING COMPLETE (best.pt present)`.
+  Final validation (411 imgs): mAP50 0.766, mAP50-95 0.402, P 0.795, R 0.700.
+  Best per-epoch val mAP50: ep43 0.77269; final best.pt = best-fitness (stripped, 38.6 MB).
+  Best-mAP50 progression: ep22 0.639 → ep24 0.671 → ep30 0.716 → ep32 0.729 → ep36 0.739 → final 0.766+.
+  **FINAL MODEL DEPLOYED 2026-12-10 ~21:00** → ai-service/models/best.pt (38.6 MB stripped,
+  best-fitness weights). Golden (100 never-trained imgs): mAP50 **0.5483**, mAP50-95 **0.2576**,
+  P 0.569, R 0.539 — beats interim (0.448/0.197/0.553/0.457) on every box metric.
+  Rollback: best-v2-epoch17-interim.pt (interim) or best-nano-v1.pt (original).
+  E2E verified via /predict/frame + frontend proxy after restart (2 detections on the
+  consistency-test golden image: 0.769 MODERATE + 0.298 LOW).
+  Full recall sweep + background FP results: %LOCALAPPDATA%\Temp\opencode\eval_final_results.json.
+  `best.pt` = **epoch 36** (2026-12-10 00:51:20): val mAP50 **0.73875**, mAP50-95 **0.37526**,
+  R 0.67634 (epoch 33: 0.71815; 34: 0.72095; 35: 0.73749).
+  Best-checkpoint progression: ep22 0.639 → ep24 0.671 → ep30 0.716 → ep32 0.729 → **ep36 0.739**.
+  9 epochs remain (37-45). Live dashboard :8899 shows STOPPED/PAUSED until resume.
+  **No watchdog, no scheduled task** — resume via the manual command below.
+  Deployed app model is still the epoch-17 interim; golden-eval the epoch-36 best.pt before
+  any redeploy (must clearly beat interim golden 0.448 mAP50 / 0.197 mAP50-95).
+  `best.pt` = **epoch 30** (2026-12-09 16:45): val mAP50 **0.71598**, mAP50-95 **0.35178**,
+  R 0.64821 (epoch 29: 0.71261/0.35901; epoch 31: 0.70557/0.34347).
+  Best-checkpoint progression: ep22 0.639 → ep24 0.671 → **ep30 0.716** mAP50.
+  Live dashboard (read-only) still serves http://localhost:8899 and shows STOPPED/PAUSED;
+  it resumes showing progress automatically when training resumes.
+  **No watchdog, no scheduled task** — nothing auto-restarts; resume via manual command below.
+  Deployed app model is still the epoch-17 interim; golden-eval the epoch-30 best.pt before
+  any redeploy (must clearly beat interim golden 0.448 mAP50 / 0.197 mAP50-95).
+  `best.pt` = **epoch 24** (val mAP50 **0.6713**, mAP50-95 **0.31646**, P 0.7297, R 0.6032;
+  epoch 23: 0.6433/0.2925; epoch 25: 0.6489/0.2908). Improvement over epoch 22 (0.639/0.303).
+  **No watchdog, no scheduled task** (user dislikes PowerShell pop-ups) — nothing auto-restarts.
+  Resume with the same manual command below (wrapper auto-detects last.pt).
+  The epoch-17 interim model is still deployed to the app; next step per plan: golden-split
+  eval of the epoch-24 best.pt (deploy only if it clearly beats interim 0.448 mAP50 / 0.197 mAP50-95).
 - **TO RESUME LATER** (one command — wrapper auto-detects last.pt and continues from epoch 23):
   ```powershell
   cd "C:\Users\ayush\OneDrive\Desktop\AI Pothole Detection"

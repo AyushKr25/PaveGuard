@@ -71,7 +71,9 @@ export async function signOut() {
 export async function resetPassword(email: string) {
   const supabase = createBrowserSupabaseClient();
   return supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${window.location.origin}/auth/reset-password`,
+    // The SSR client uses PKCE: exchange the code in /auth/callback first,
+    // then land on the reset form with a valid recovery session.
+    redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
   });
 }
 

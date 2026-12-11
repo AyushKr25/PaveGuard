@@ -18,6 +18,7 @@ import {
   getUserPreferences,
   updateUserPreferences,
   updatePassword,
+  signIn,
 } from '@/lib/supabase';
 import { Loader2 } from 'lucide-react';
 
@@ -26,6 +27,8 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const [fullName, setFullName] = React.useState('');
   const [password, setPassword] = React.useState('');
+  const [currentPassword, setCurrentPassword] = React.useState('');
+  const [userEmail, setUserEmail] = React.useState<string | null>(null);
   const [prefs, setPrefs] = React.useState<{ theme: 'light' | 'dark' | 'system'; inference_mode: 'auto' | 'browser' | 'cloud'; inference_fps: number; confidence_threshold: number; enable_gps: boolean; auto_save_detections: boolean; }>({
     theme: 'system',
     inference_mode: 'auto',
@@ -43,6 +46,7 @@ export default function SettingsPage() {
         const user = await getCurrentUser();
         if (!user) return;
         setUserId(user.id);
+        setUserEmail(user.email ?? null);
         const [{ data: profile }, { data: preferences }] = await Promise.all([
           getUserProfile(user.id),
           getUserPreferences(user.id),
@@ -97,16 +101,26 @@ export default function SettingsPage() {
   };
 
   const changePassword = async () => {
+    if (!userEmail || !currentPassword) {
+      toast({ title: 'Current password required', description: 'Re-enter your current password before changing it.', variant: 'destructive' });
+      return;
+    }
     if (password.length < 8) {
       toast({ title: 'Password too short', description: 'Use at least 8 characters.', variant: 'destructive' });
       return;
     }
     setIsSaving(true);
     try {
+      // Re-authenticate so a stolen session alone cannot change the password.
+      const { error: verifyError } = await signIn(userEmail, currentPassword);
+      if (verifyError) throw new Error('Current password is incorrect.');
       const { error } = await updatePassword(password);
       if (error) throw error;
+      // Keep this session; revoke every other refresh token.
+      await createBrowserSupabaseClient().auth.signOut({ scope: 'others' });
       setPassword('');
-      toast({ title: 'Password updated' });
+      setCurrentPassword('');
+      toast({ title: 'Password updated', description: 'Other sessions were signed out.' });
     } catch (error) {
       toast({ title: 'Update failed', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
@@ -148,10 +162,14 @@ export default function SettingsPage() {
           <CardHeader><CardTitle>Change password</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="newpass">New password</Label>
-              <Input id="newpass" type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
+              <Label htmlFor="currentpass">Current password</Label>
+              <Input id="currentpass" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
             </div>
-            <Button onClick={changePassword} disabled={isSaving || !password}>
+            <div className="space-y-1.5">
+              <Label htmlFor="newpass">New password</Label>
+              <Input id="newpass" type="password" minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <Button onClick={changePassword} disabled={isSaving || !password || !currentPassword}>
               Update password
             </Button>
           </CardContent>

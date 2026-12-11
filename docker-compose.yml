@@ -12,10 +12,13 @@ services:
     environment:
       - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
       - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
-      - NEXT_PUBLIC_AI_API_URL=http://ai-service:8000
+      - NEXT_PUBLIC_AI_API_URL=/api/ai
       - NEXT_PUBLIC_MAP_TILE_URL=${NEXT_PUBLIC_MAP_TILE_URL}
       - NEXT_PUBLIC_APP_URL=http://localhost:3000
       - NEXT_PUBLIC_ENABLE_DEMO_MODE=${NEXT_PUBLIC_ENABLE_DEMO_MODE:-false}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - AI_SERVICE_SECRET=${AI_SERVICE_SECRET}
+      - AI_SERVICE_URL=http://ai-service:8000
     volumes:
       - ./frontend:/app
       - /app/node_modules

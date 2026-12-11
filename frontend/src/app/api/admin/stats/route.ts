@@ -1,32 +1,14 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { createServiceSupabaseClient } from '@/lib/supabase-server';
+import { isAuthError, requireRole } from '@/lib/api-auth';
 
 // Server-side admin endpoint: verifies the caller is authenticated AND has
 // the ADMIN role server-side before returning platform-wide statistics.
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get('authorization') || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '');
-  if (!token) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireRole(request, 'ADMIN');
+  if (isAuthError(auth)) return auth.error;
 
-  const supabase = createServiceSupabaseClient();
-  const { data: { user }, error: userError } = await supabase.auth.getUser(token);
-  if (userError || !user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-
-  if (profile?.role !== 'ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
+  const supabase = auth.supabase;
   const [{ data: stats }, { data: users }, { data: failedJobs }, { data: recentDetections }] =
     await Promise.all([
       supabase.rpc('get_admin_detection_stats'),

@@ -28,11 +28,13 @@ class JobManager:
         job_type: str,
         input_file,
         params: Dict[str, Any],
+        owner_id: str,
     ) -> JobStatusResponse:
-        """Create a new job"""
+        """Create a new job owned by exactly one authenticated user."""
         job_data = {
             "job_id": job_id,
             "job_type": job_type,
+            "owner_id": owner_id,
             "status": "queued",
             "progress": 0,
             "processed_frames": 0,

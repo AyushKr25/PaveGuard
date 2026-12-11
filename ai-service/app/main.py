@@ -1,4 +1,4 @@
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Depends, BackgroundTasks, Request
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Depends, BackgroundTasks, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 import asyncio
+import hmac
 
 from app.config import settings
 from app.schemas import (
@@ -25,6 +26,16 @@ from app.severity.estimator import SeverityEstimator
 from app.video.processor import VideoProcessor
 from app.services.job_manager import JobManager
 from app.utils.image import load_image_from_upload, image_to_base64, base64_to_image
+from app.security import (
+    IMAGE_TYPES,
+    VIDEO_TYPES,
+    read_json_body,
+    validate_frame_payload,
+    validate_inference_fps,
+    validate_threshold,
+    validate_timestamp,
+    validate_upload,
+)
 
 # Configure logging
 logging.basicConfig(level=settings.log_level.upper())
@@ -99,6 +110,28 @@ async def lifespan(app: FastAPI):
         await job_manager.shutdown()
 
 
+async def authorize_job_access(job_id: str, user_id: Optional[str]):
+    """Enforce object-level authorization for one user's video job.
+
+    Returns 404 for jobs owned by someone else so IDs cannot be enumerated.
+    Jobs created before ownership was introduced have no owner and therefore
+    remain inaccessible (deny by default).
+    """
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
+    if not job_manager:
+        raise HTTPException(status_code=503, detail="Job manager not available")
+
+    job = await job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    record = job_manager.jobs.get(job_id, {})
+    if record.get("owner_id") != user_id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
 app = FastAPI(
     title="SmartPothole AI Service",
     description="AI-powered pothole detection and severity estimation API",
@@ -117,13 +150,21 @@ app.add_middleware(
 
 
 async def verify_secret(request: Request):
-    """Verify the shared secret sent by the frontend via X-AI-Service-Secret."""
+    """Verify the shared secret sent by the frontend via X-AI-Service-Secret.
+
+    Deny by default: an unconfigured secret disables protected endpoints
+    instead of exposing them publicly. Comparison is constant-time.
+    """
     if not settings.ai_service_secret:
-        return True
+        logger.error("AI_SERVICE_SECRET is not configured; rejecting protected request")
+        raise HTTPException(
+            status_code=503,
+            detail="AI service authentication is not configured",
+        )
     provided = request.headers.get("X-AI-Service-Secret")
     if not provided:
         raise HTTPException(status_code=401, detail="API secret required")
-    if provided != settings.ai_service_secret:
+    if not hmac.compare_digest(provided, settings.ai_service_secret):
         raise HTTPException(status_code=401, detail="Invalid API secret")
     return True
 
@@ -157,7 +198,7 @@ async def readiness_check():
 
 
 @app.get("/model", response_model=ModelInfo)
-async def get_model_info():
+async def get_model_info(_: bool = Depends(verify_secret)):
     """Get model information"""
     if not inference_engine:
         raise HTTPException(status_code=503, detail="Model not loaded")
@@ -175,17 +216,14 @@ async def predict_image(
     """Single image detection"""
     if not inference_engine:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    
-    # Validate file
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image")
-    
-    if file.size and file.size > settings.max_upload_size:
-        raise HTTPException(status_code=413, detail="File too large")
-    
+
+    await validate_upload(file, IMAGE_TYPES, settings.max_upload_size)
+    confidence_threshold = validate_threshold(confidence_threshold, "confidence_threshold")
+    iou_threshold = validate_threshold(iou_threshold, "iou_threshold")
+
     try:
         # Load image
-        image = await load_image_from_upload(file)
+        image = await load_image_from_upload(file, max_bytes=settings.max_upload_size)
         
         # Run inference
         start_time = time.time()
@@ -224,6 +262,9 @@ async def predict_image(
             annotated_image=annotated_base64,
         )
         
+    except ValueError as e:
+        logger.warning(f"Rejected image upload: {e}")
+        raise HTTPException(status_code=400, detail="Invalid image file")
     except Exception as e:
         logger.error(f"Image prediction failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Image prediction failed")
@@ -236,21 +277,19 @@ async def predict_frame(
 ):
     """Single frame detection (for live camera). Accepts JSON:
     { image_base64, timestamp, confidence_threshold?, iou_threshold? }"""
+    body = await read_json_body(request, settings.max_upload_size)
+    return await _predict_frame_body(body)
+
+
+async def _predict_frame_body(body: dict):
     if not inference_engine:
         raise HTTPException(status_code=503, detail="Model not loaded")
 
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
-
-    image_base64 = body.get("image_base64")
-    if not image_base64:
-        raise HTTPException(status_code=400, detail="image_base64 is required")
-    confidence_threshold = body.get("confidence_threshold")
-    iou_threshold = body.get("iou_threshold")
+    image_base64 = validate_frame_payload(body.get("image_base64"), settings.max_upload_size)
+    confidence_threshold = validate_threshold(body.get("confidence_threshold"), "confidence_threshold")
+    iou_threshold = validate_threshold(body.get("iou_threshold"), "iou_threshold")
     track = bool(body.get("track", False))
-    timestamp = int(body.get("timestamp") or (time.time() * 1000))
+    timestamp = validate_timestamp(body.get("timestamp")) or int(time.time() * 1000)
 
     try:
         # Decode base64 image
@@ -293,6 +332,9 @@ async def predict_frame(
 
     except HTTPException:
         raise
+    except ValueError as e:
+        logger.warning(f"Invalid frame payload: {e}")
+        raise HTTPException(status_code=400, detail="Invalid image frame")
     except Exception as e:
         logger.error(f"Frame prediction failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Frame prediction failed")
@@ -305,20 +347,9 @@ async def track_frame(
 ):
     """Frame detection with tracking. Accepts the same JSON body as
     /predict/frame — tracking is always applied."""
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    body = await read_json_body(request, settings.max_upload_size)
     body["track"] = True
-    # Re-dispatch with a synthetic JSON body
-    async def json_body():
-        return body
-    original = request.json
-    request.json = json_body  # type: ignore[method-assign]
-    try:
-        return await predict_frame(request, _=True)
-    finally:
-        request.json = original  # type: ignore[method-assign]
+    return await _predict_frame_body(body)
 
 
 @app.post("/predict/video", response_model=VideoJobResponse)
@@ -330,18 +361,19 @@ async def predict_video(
     inference_fps: int = Form(5),
     return_annotated: bool = Form(True),
     _: bool = Depends(verify_secret),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id"),
 ):
-    """Start async video processing job"""
+    """Start async video processing job owned by the authenticated user."""
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
     if not video_processor:
         raise HTTPException(status_code=503, detail="Video processor not available")
-    
-    # Validate file
-    if not file.content_type or not file.content_type.startswith("video/"):
-        raise HTTPException(status_code=400, detail="File must be a video")
-    
-    if file.size and file.size > settings.max_upload_size:
-        raise HTTPException(status_code=413, detail="File too large")
-    
+
+    await validate_upload(file, VIDEO_TYPES, settings.max_upload_size)
+    confidence_threshold = validate_threshold(confidence_threshold, "confidence_threshold")
+    iou_threshold = validate_threshold(iou_threshold, "iou_threshold")
+    inference_fps = validate_inference_fps(inference_fps)
+
     # Create job
     job_id = str(uuid.uuid4())
     job = await job_manager.create_job(
@@ -354,6 +386,7 @@ async def predict_video(
             "inference_fps": inference_fps,
             "return_annotated": return_annotated,
         },
+        owner_id=x_user_id,
     )
     
     # Start processing in background
@@ -371,37 +404,35 @@ async def predict_video(
 
 
 @app.get("/jobs/{job_id}", response_model=JobStatusResponse)
-async def get_job_status(job_id: str, _: bool = Depends(verify_secret)):
-    """Get video processing job status"""
-    if not job_manager:
-        raise HTTPException(status_code=503, detail="Job manager not available")
-    
-    job = await job_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    
-    return job
+async def get_job_status(
+    job_id: str,
+    _: bool = Depends(verify_secret),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """Get video processing job status for its owner only."""
+    return await authorize_job_access(job_id, x_user_id)
 
 
 @app.post("/jobs/{job_id}/cancel")
-async def cancel_job(job_id: str, _: bool = Depends(verify_secret)):
-    """Cancel a processing job"""
-    if not job_manager:
-        raise HTTPException(status_code=503, detail="Job manager not available")
-
+async def cancel_job(
+    job_id: str,
+    _: bool = Depends(verify_secret),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """Cancel a processing job for its owner only."""
+    await authorize_job_access(job_id, x_user_id)
     success = await job_manager.cancel_job(job_id)
     return {"cancelled": success}
 
 
 @app.get("/jobs/{job_id}/result")
-async def get_job_result(job_id: str, _: bool = Depends(verify_secret)):
-    """Download the annotated video produced by a completed job"""
-    if not job_manager:
-        raise HTTPException(status_code=503, detail="Job manager not available")
-
-    job = await job_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+async def get_job_result(
+    job_id: str,
+    _: bool = Depends(verify_secret),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """Download an annotated video for its owner only."""
+    job = await authorize_job_access(job_id, x_user_id)
     if job.status != "completed":
         raise HTTPException(status_code=409, detail=f"Job is {job.status}, not completed")
 

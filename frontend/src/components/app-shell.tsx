@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { createBrowserSupabaseClient, getCurrentUser } from '@/lib/supabase';
+import { roleAtLeast } from '@/lib/roles';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -26,6 +27,7 @@ import {
   FileText,
   Settings,
   Shield,
+  Briefcase,
   LogOut,
   Sun,
   Moon,
@@ -127,9 +129,18 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
     );
   }
 
-  const items = admin
-    ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.href !== '/admin');
+  // Management links are role-gated: MANAGER sees the Manager console,
+  // ADMIN sees both consoles. USER sees the standard navigation only.
+  // (This is UX only — the API + RLS enforce the actual boundary.)
+  const items = [
+    ...NAV_ITEMS,
+    ...(roleAtLeast(role, 'MANAGER')
+      ? [{ href: '/manager', label: 'Manager', icon: Briefcase }]
+      : []),
+    ...(roleAtLeast(role, 'ADMIN')
+      ? [{ href: '/admin', label: 'Admin', icon: Shield }]
+      : []),
+  ];
 
   return (
     <div className="min-h-screen">
@@ -179,9 +190,14 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
               )}
             </Button>
 
-            {role === 'ADMIN' && (
+            {roleAtLeast(role, 'ADMIN') && (
               <Badge variant="outline" className="hidden sm:inline-flex">
                 <Shield className="h-3 w-3" /> Admin
+              </Badge>
+            )}
+            {!roleAtLeast(role, 'ADMIN') && roleAtLeast(role, 'MANAGER') && (
+              <Badge variant="outline" className="hidden sm:inline-flex">
+                <Briefcase className="h-3 w-3" /> Manager
               </Badge>
             )}
 
