@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
-import { isRole } from '@/lib/roles';
+import { adminRoleUpdateSchema, parse } from '@/lib/validation';
 
 // ADMIN-only user directory + role management.
 export async function GET(request: NextRequest) {
@@ -23,11 +23,14 @@ export async function PATCH(request: NextRequest) {
   if (isAuthError(auth)) return auth.error;
 
   const body = await request.json().catch(() => null);
-  const userId = body?.userId as string | undefined;
-  const role = body?.role as string | undefined;
-  if (!userId || !isRole(role)) {
-    return NextResponse.json({ error: 'userId and a valid role (USER|MANAGER|ADMIN) are required' }, { status: 400 });
+  const parsed = parse(adminRoleUpdateSchema, body);
+  if (!parsed.ok) {
+    return NextResponse.json(
+      { error: 'userId (UUID) and a valid role (USER|MANAGER|ADMIN) are required' },
+      { status: 400 },
+    );
   }
+  const { userId, role } = parsed.data;
   if (userId === auth.userId) {
     return NextResponse.json({ error: 'You cannot change your own role (lockout protection).' }, { status: 400 });
   }

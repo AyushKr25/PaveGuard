@@ -50,8 +50,16 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: List[str] = Field(default=["http://localhost:3000"], alias="AI_CORS_ORIGINS")
     
+    # Rate limiting
+    rate_limit_enabled: bool = Field(default=True, alias="AI_RATE_LIMIT_ENABLED")
+
     # Security
     ai_service_secret: Optional[str] = Field(default=None, alias="AI_SERVICE_SECRET")
+    malware_scan_required: bool = Field(default=False, alias="AI_MALWARE_SCAN_REQUIRED")
+    clamav_host: Optional[str] = Field(default=None, alias="AI_CLAMAV_HOST")
+    clamav_port: int = Field(default=3310, alias="AI_CLAMAV_PORT")
+    max_image_pixels: int = Field(default=50_000_000, alias="AI_MAX_IMAGE_PIXELS")
+    max_video_frames: int = Field(default=36_000, alias="AI_MAX_VIDEO_FRAMES")
     
     # Paths
     models_dir: str = "/app/models"

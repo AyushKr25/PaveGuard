@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient, createServiceSupabaseClient } from '@/lib/supabase-server';
-import { isAllowedAiRequest } from '@/lib/ai-proxy-policy';
+import {
+  aiBodyLimitBytes,
+  aiTimeoutMs,
+  isAllowedAiRequest,
+} from '@/lib/ai-proxy-policy';
 
 // The proxy injects the AI service secret, so it must never be callable
 // anonymously. Accept either the browser's Supabase session cookie or a
@@ -49,6 +53,25 @@ const HOP_BY_HOP = new Set([
   'content-length',
 ]);
 
+function limitRequestBody(stream: ReadableStream<Uint8Array>, maxBytes: number) {
+  let total = 0;
+  let exceeded = false;
+  const limited = stream.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          exceeded = true;
+          controller.error(new Error('Payload too large'));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  return { stream: limited, exceeded: () => exceeded };
+}
+
 async function forward(request: NextRequest, path: string[]) {
   const userId = await getAuthenticatedUserId(request);
   if (!userId) {
@@ -58,6 +81,12 @@ async function forward(request: NextRequest, path: string[]) {
   if (!isAllowedAiRequest(request.method, path)) {
     // Do not reveal which AI-service routes exist.
     return NextResponse.json({ detail: 'Not found' }, { status: 404 });
+  }
+
+  const maxBytes = aiBodyLimitBytes(path);
+  const declaredLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return NextResponse.json({ detail: 'Payload too large' }, { status: 413 });
   }
 
   const target = `${AI_SERVICE_URL}/${path.join('/')}${request.nextUrl.search}`;
@@ -82,7 +111,17 @@ async function forward(request: NextRequest, path: string[]) {
   headers.set('X-User-Id', userId);
 
   const method = request.method.toUpperCase();
-  const body = method === 'GET' || method === 'HEAD' ? undefined : await request.arrayBuffer();
+  let body: BodyInit | undefined;
+  let bodyExceeded = () => false;
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (request.body) {
+      const limited = limitRequestBody(request.body, maxBytes);
+      body = limited.stream as unknown as BodyInit;
+      bodyExceeded = limited.exceeded;
+    } else {
+      body = await request.arrayBuffer();
+    }
+  }
 
   let upstream: Response;
   try {
@@ -90,9 +129,14 @@ async function forward(request: NextRequest, path: string[]) {
       method,
       headers,
       body,
-      signal: AbortSignal.timeout(300000),
-    });
+      signal: AbortSignal.timeout(aiTimeoutMs(method, path)),
+      // Required by Node's fetch when streaming a request body.
+      ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
+    } as RequestInit);
   } catch {
+    if (bodyExceeded()) {
+      return NextResponse.json({ detail: 'Payload too large' }, { status: 413 });
+    }
     return NextResponse.json(
       { detail: 'AI service is unreachable. Start the ai-service or check NEXT_PUBLIC_AI_API_URL / AI_SERVICE_URL.' },
       { status: 502 }

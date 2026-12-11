@@ -18,10 +18,8 @@ import type {
 // Auth Store
 interface AuthState {
   user: UserProfile | null;
-  session: { access_token: string; refresh_token: string } | null;
   isLoading: boolean;
   setUser: (user: UserProfile | null) => void;
-  setSession: (session: AuthState['session']) => void;
   setLoading: (loading: boolean) => void;
   logout: () => void;
 }
@@ -30,23 +28,21 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set) => ({
       user: null,
-      session: null,
       isLoading: true,
       setUser: (user) => set({ user }),
-      setSession: (session) => set({ session }),
       setLoading: (isLoading) => set({ isLoading }),
-      logout: () => set({ user: null, session: null }),
+      logout: () => set({ user: null }),
     }),
     {
       name: 'spai-auth',
       version: 2,
       storage: createJSONStorage(() => localStorage),
-      // Never duplicate Supabase access/refresh tokens in localStorage.
-      // They stay in memory only; the Supabase client owns persistence.
+      // Supabase tokens are owned by the Supabase client and never duplicated
+      // in this store or written to localStorage.
       partialize: (state) => ({ user: state.user }),
       migrate: (persisted) => {
         const state = (persisted ?? {}) as Partial<AuthState>;
-        return { user: state.user ?? null, session: null, isLoading: true } as AuthState;
+        return { user: state.user ?? null, isLoading: true } as AuthState;
       },
     }
   )

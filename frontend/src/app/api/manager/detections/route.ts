@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
-
-const MODERATION_STATUSES = ['active', 'verified', 'flagged', 'archived'] as const;
+import { detectionListQuerySchema, moderationUpdateSchema, parse } from '@/lib/validation';
 
 // MANAGER-or-ADMIN: read all users' detections and moderate them
 // (verify / flag / archive / reactivate).
@@ -11,12 +10,19 @@ export async function GET(request: NextRequest) {
   if (isAuthError(auth)) return auth.error;
 
   const statusParam = request.nextUrl.searchParams.get('status');
-  const status = MODERATION_STATUSES.find((s) => s === statusParam);
+  const parsedQuery = parse(detectionListQuerySchema, {
+    status: statusParam ?? undefined,
+    limit: request.nextUrl.searchParams.get('limit') ?? undefined,
+  });
+  if (!parsedQuery.ok) {
+    return NextResponse.json({ error: parsedQuery.error }, { status: 400 });
+  }
+  const { status, limit = 50 } = parsedQuery.data;
   let query = auth.supabase
     .from('detections')
     .select('id, user_id, severity_level, confidence, source, detection_type, status, latitude, longitude, created_at')
     .order('created_at', { ascending: false })
-    .limit(50);
+    .limit(limit);
   if (status) {
     query = query.eq('status', status);
   }
@@ -31,13 +37,14 @@ export async function PATCH(request: NextRequest) {
   if (isAuthError(auth)) return auth.error;
 
   const body = await request.json().catch(() => null);
-  const { id, status } = body || {};
-  if (!id || !(MODERATION_STATUSES as readonly string[]).includes(status)) {
+  const parsed = parse(moderationUpdateSchema, body);
+  if (!parsed.ok) {
     return NextResponse.json(
-      { error: `id and a valid status (${MODERATION_STATUSES.join('|')}) are required` },
+      { error: 'id (UUID) and a valid status (active|verified|flagged|archived) are required' },
       { status: 400 },
     );
   }
+  const { id, status } = parsed.data;
 
   const { data, error } = await auth.supabase
     .from('detections')

@@ -43,6 +43,26 @@ const severityBg: Record<SeverityLevel, string> = {
   CRITICAL: 'bg-red-200 text-red-900 dark:bg-red-900/50 dark:text-red-200',
 };
 
+// Build marker contents as DOM nodes with textContent. Interpolating values
+// into an HTML string (even DB-constrained ones) is an unnecessary XSS sink.
+function markerBadge(color: string, label: string, size: number): HTMLElement {
+  const element = document.createElement('div');
+  element.style.width = `${size}px`;
+  element.style.height = `${size}px`;
+  element.style.borderRadius = '50%';
+  element.style.background = color;
+  element.style.border = '3px solid white';
+  element.style.boxShadow = '0 2px 8px rgba(0,0,0,0.35)';
+  element.style.display = 'flex';
+  element.style.alignItems = 'center';
+  element.style.justifyContent = 'center';
+  element.style.color = 'white';
+  element.style.fontSize = size > 30 ? '13px' : '10px';
+  element.style.fontWeight = 'bold';
+  element.textContent = label;
+  return element;
+}
+
 export default function MapPage() {
   const { toast } = useToast();
   const mapRef = useRef<HTMLDivElement>(null);
@@ -264,17 +284,7 @@ export default function MapPage() {
           const color = severityColors[detection.severity_level as SeverityLevel];
           const icon = L.divIcon({
             className: 'custom-marker',
-            html: `
-              <div style="
-                width: 24px; height: 24px; border-radius: 50%;
-                background: ${color}; border: 3px solid white;
-                box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-                display: flex; align-items: center; justify-content: center;
-                color: white; font-size: 10px; font-weight: bold;
-              ">
-                ${detection.severity_level[0]}
-              </div>
-            `,
+            html: markerBadge(color, detection.severity_level[0], 24),
             iconSize: [24, 24],
             iconAnchor: [12, 12],
           });
@@ -296,17 +306,7 @@ export default function MapPage() {
           const center: [number, number] = [sumLat / group.length, sumLng / group.length];
           const icon = L.divIcon({
             className: 'custom-marker cluster-marker',
-            html: `
-              <div style="
-                width: 36px; height: 36px; border-radius: 50%;
-                background: ${color}; border: 3px solid white;
-                box-shadow: 0 2px 8px rgba(0,0,0,0.35);
-                display: flex; align-items: center; justify-content: center;
-                color: white; font-size: 13px; font-weight: bold;
-              ">
-                ${group.length}
-              </div>
-            `,
+            html: markerBadge(color, String(group.length), 36),
             iconSize: [36, 36],
             iconAnchor: [18, 18],
           });

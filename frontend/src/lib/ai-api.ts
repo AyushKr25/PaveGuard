@@ -293,6 +293,32 @@ export function canvasToBase64(canvas: HTMLCanvasElement, type = 'image/jpeg', q
 }
 
 // Validation
+const IMAGE_EXTENSIONS: Record<string, string[]> = {
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/png': ['.png'],
+  'image/webp': ['.webp'],
+};
+const VIDEO_EXTENSIONS: Record<string, string[]> = {
+  'video/mp4': ['.mp4'],
+  'video/webm': ['.webm'],
+  'video/quicktime': ['.mov'],
+};
+
+function validateFilename(file: File, allowedExtensions: string[]): string | null {
+  const name = (file.name || '').trim();
+  if (!name || name.length > 200 || name.startsWith('.')) {
+    return 'A valid file name is required.';
+  }
+  if (name.includes('/') || name.includes('\\') || /[\u0000-\u001f\u007f]/.test(name)) {
+    return 'Invalid file name.';
+  }
+  const lower = name.toLowerCase();
+  if (!allowedExtensions.some((extension) => lower.endsWith(extension))) {
+    return `Unsupported file extension. Allowed: ${allowedExtensions.join(', ')}.`;
+  }
+  return null;
+}
+
 export function validateImageFile(file: File): { valid: boolean; error?: string } {
   const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
   const maxSize = 10 * 1024 * 1024; // 10MB
@@ -300,7 +326,13 @@ export function validateImageFile(file: File): { valid: boolean; error?: string 
   if (!allowedTypes.includes(file.type)) {
     return { valid: false, error: 'Unsupported file type. Please upload JPEG, PNG, or WebP.' };
   }
-  
+
+  const filenameError = validateFilename(file, IMAGE_EXTENSIONS[file.type] || []);
+  if (filenameError) return { valid: false, error: filenameError };
+
+  if (file.size === 0) {
+    return { valid: false, error: 'The file is empty.' };
+  }
   if (file.size > maxSize) {
     return { valid: false, error: 'File too large. Maximum size is 10MB.' };
   }
@@ -315,7 +347,13 @@ export function validateVideoFile(file: File): { valid: boolean; error?: string 
   if (!allowedTypes.includes(file.type)) {
     return { valid: false, error: 'Unsupported file type. Please upload MP4, WebM, or MOV.' };
   }
-  
+
+  const filenameError = validateFilename(file, VIDEO_EXTENSIONS[file.type] || []);
+  if (filenameError) return { valid: false, error: filenameError };
+
+  if (file.size === 0) {
+    return { valid: false, error: 'The file is empty.' };
+  }
   if (file.size > maxSize) {
     return { valid: false, error: 'File too large. Maximum size is 500MB.' };
   }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
+import { parse, systemSettingSchema } from '@/lib/validation';
 
 // ADMIN-only platform settings (system_settings key/value store).
 export async function GET(request: NextRequest) {
@@ -21,10 +22,11 @@ export async function PATCH(request: NextRequest) {
   if (isAuthError(auth)) return auth.error;
 
   const body = await request.json().catch(() => null);
-  const { key, value, description, is_public } = body || {};
-  if (!key || value === undefined) {
-    return NextResponse.json({ error: 'key and value are required' }, { status: 400 });
+  const parsed = parse(systemSettingSchema, body);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  const { key, value, description, is_public } = parsed.data;
 
   const { data, error } = await auth.supabase
     .from('system_settings')

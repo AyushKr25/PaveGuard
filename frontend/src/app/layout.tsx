@@ -1,7 +1,12 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { DM_Sans, JetBrains_Mono } from 'next/font/google';
 import '@/styles/globals.css';
 import { Providers } from '@/components/providers';
+
+// Nonce-based CSP requires server rendering on every request so Next.js can
+// apply the per-request nonce to its framework scripts.
+export const dynamic = 'force-dynamic';
 
 const dmSans = DM_Sans({
   subsets: ['latin'],
@@ -69,11 +74,13 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Middleware sets this per request. next-themes injects a blocking script;
+  // it must carry the same nonce or the CSP will block it.
+  const nonce = headers().get('x-nonce') ?? undefined;
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -82,7 +89,7 @@ export default function RootLayout({
       <body
         className={`${dmSans.variable} ${jetbrainsMono.variable} antialiased font-sans`}
       >
-        <Providers>{children}</Providers>
+        <Providers nonce={nonce}>{children}</Providers>
       </body>
     </html>
   );

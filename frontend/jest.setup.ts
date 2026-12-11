@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import { TextEncoder, TextDecoder } from 'util';
+import { webcrypto } from 'crypto';
 
 (global as any).TextEncoder = TextEncoder;
 (global as any).TextDecoder = TextDecoder;
@@ -47,11 +48,17 @@ if (typeof navigator !== 'undefined') {
   });
 }
 
-// Mock crypto.randomUUID
+// Use a real Web Crypto implementation. Tests must not receive a predictable
+// or partial crypto object (security checks 11 and 18 exercise nonce/entropy).
+const cryptoImpl = (globalThis.crypto as Crypto | undefined) ?? (webcrypto as unknown as Crypto);
+if (typeof cryptoImpl.randomUUID !== 'function') {
+  Object.defineProperty(cryptoImpl, 'randomUUID', {
+    value: () => 'test-uuid-' + Math.random().toString(36).slice(2, 11),
+  });
+}
 Object.defineProperty(global, 'crypto', {
-  value: {
-    randomUUID: () => 'test-uuid-' + Math.random().toString(36).substr(2, 9),
-  },
+  value: cryptoImpl,
+  configurable: true,
 });
 
 // Suppress console.error in tests

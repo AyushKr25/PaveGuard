@@ -25,10 +25,15 @@ yarn-error.log*
 
 # Local env files
 .env
+.env.*
+!.env.example
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Deployment secrets must be supplied through the platform, never written here
+.deploy-secrets.env
 
 # Vercel
 .vercel

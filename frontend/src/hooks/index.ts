@@ -5,7 +5,7 @@ import { createBrowserSupabaseClient } from '@/lib/supabase';
 
 // Auth Hook
 export function useAuth() {
-  const { user, session, isLoading, setUser, setSession, setLoading, logout } = useAuthStore();
+  const { user, isLoading, setUser, setLoading, logout } = useAuthStore();
   const supabase = createBrowserSupabaseClient();
 
   useEffect(() => {
@@ -19,10 +19,6 @@ export function useAuth() {
           .eq('id', session.user.id)
           .single();
         setUser(profile);
-        setSession({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-        });
       }
       setLoading(false);
     };
@@ -37,18 +33,13 @@ export function useAuth() {
           .eq('id', session.user.id)
           .single();
         setUser(profile);
-        setSession({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-        });
       } else if (event === 'SIGNED_OUT') {
         setUser(null);
-        setSession(null);
       }
     });
 
     return () => subscription.unsubscribe();
-  }, [setUser, setSession, setLoading]);
+  }, [setUser, setLoading]);
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -79,7 +70,6 @@ export function useAuth() {
 
   return {
     user,
-    session,
     isLoading,
     isAuthenticated: !!user,
     signIn,

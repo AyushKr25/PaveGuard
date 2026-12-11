@@ -7,16 +7,52 @@ decoder or model touches the input.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Optional, Set
 
 from fastapi import HTTPException, Request, UploadFile
 
 IMAGE_TYPES: Set[str] = {"image/jpeg", "image/png", "image/webp"}
 VIDEO_TYPES: Set[str] = {"video/mp4", "video/webm", "video/quicktime"}
+ALLOWED_EXTENSIONS = {
+    "image/jpeg": {".jpg", ".jpeg"},
+    "image/png": {".png"},
+    "image/webp": {".webp"},
+    "video/mp4": {".mp4"},
+    "video/webm": {".webm"},
+    "video/quicktime": {".mov"},
+}
+MAX_FILENAME_LENGTH = 200
 
 
 def normalized_content_type(file: UploadFile) -> str:
     return (file.content_type or "").split(";", 1)[0].strip().lower()
+
+
+def validate_filename(file: UploadFile, content_type: str) -> str:
+    """Reject traversal, hidden files, control characters and wrong suffixes.
+
+    The original name is never used as a storage path; this check prevents a
+    malicious name from reaching logs, audit records or future code that might
+    reuse it.
+    """
+    name = (file.filename or "").strip()
+    if not name or len(name) > MAX_FILENAME_LENGTH:
+        raise HTTPException(status_code=400, detail="A valid file name is required")
+    if "/" in name or "\\" in name or "\x00" in name:
+        raise HTTPException(status_code=400, detail="Invalid file name")
+    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+        raise HTTPException(status_code=400, detail="Invalid file name")
+    if name.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid file name")
+
+    suffix = Path(name).suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS.get(content_type, set()):
+        raise HTTPException(
+            status_code=415,
+            detail="File extension does not match the declared content type",
+        )
+    return name
 
 
 def _matches_signature(header: bytes, content_type: str) -> bool:
@@ -45,6 +81,7 @@ async def validate_upload(
             status_code=415,
             detail=f"Unsupported file type. Allowed: {', '.join(sorted(allowed_types))}",
         )
+    validate_filename(file, content_type)
 
     if file.size is not None and file.size > max_bytes:
         raise HTTPException(status_code=413, detail="File too large")
@@ -107,8 +144,14 @@ def validate_frame_payload(image_base64: object, max_bytes: int) -> str:
         raise HTTPException(status_code=400, detail="image_base64 is required")
 
     payload = image_base64
-    if payload.startswith("data:image"):
-        _, _, payload = payload.partition(",")
+    if payload.startswith("data:"):
+        header, separator, payload = payload.partition(",")
+        if not separator:
+            raise HTTPException(status_code=400, detail="Invalid image data URL")
+        if not header.lower().startswith(
+            ("data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64")
+        ):
+            raise HTTPException(status_code=415, detail="Unsupported image data URL type")
         if not payload:
             raise HTTPException(status_code=400, detail="Invalid image data URL")
 
@@ -116,6 +159,47 @@ def validate_frame_payload(image_base64: object, max_bytes: int) -> str:
     if len(payload) > (max_bytes * 4 // 3) + 8:
         raise HTTPException(status_code=413, detail="Frame too large")
     return image_base64
+
+
+def validate_image_dimensions(image, max_pixels: int) -> None:
+    """Reject decompression bombs after the decoder reports the dimensions."""
+    height, width = image.shape[:2]
+    if width <= 0 or height <= 0 or width * height > max_pixels:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed the allowed limit")
+
+
+def validate_video_metadata(total_frames: int, width: int, height: int, max_frames: int, max_pixels: int) -> None:
+    if width <= 0 or height <= 0 or width * height > max_pixels:
+        raise HTTPException(status_code=413, detail="Video dimensions exceed the allowed limit")
+    # Some containers report 0 when the frame count is unavailable; the
+    # processing loop still enforces max_frames as a hard stop.
+    if total_frames > max_frames:
+        raise HTTPException(status_code=413, detail="Video length exceeds the allowed limit")
+
+
+async def save_upload_to_path(file: UploadFile, destination: Path, max_bytes: int, chunk_size: int = 1024 * 1024) -> None:
+    """Stream an upload to disk while enforcing the byte limit.
+
+    Never call ``await file.read()`` for user uploads: a large video would be
+    materialised in memory before the limit is checked.
+    """
+    total = 0
+    await file.seek(0)
+    try:
+        with open(destination, "wb") as output:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(status_code=413, detail="File too large")
+                output.write(chunk)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.seek(0)
 
 
 def validate_timestamp(value: object) -> int:

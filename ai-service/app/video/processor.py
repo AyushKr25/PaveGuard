@@ -15,6 +15,8 @@ from app.tracking.tracker import ObjectTracker
 from app.severity.estimator import SeverityEstimator
 from app.services.job_manager import JobManager
 from app.schemas import Detection, JobStatusResponse
+from app.config import settings
+from app.security import save_upload_to_path, validate_video_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +54,9 @@ class VideoProcessor:
         input_path = temp_dir / "input.mp4"
         
         try:
-            # Write uploaded file
-            content = await file.read()
-            with open(input_path, "wb") as f:
-                f.write(content)
+            # Stream to disk with a hard byte limit; never materialise a user
+            # video in memory.
+            await save_upload_to_path(file, input_path, settings.max_upload_size)
             
             await self.job_manager.update_job(job_id, {
                 "status": "processing",
@@ -71,6 +72,9 @@ class VideoProcessor:
             fps = cap.get(cv2.CAP_PROP_FPS) or 30
             width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            validate_video_metadata(
+                total_frames, width, height, settings.max_video_frames, settings.max_image_pixels
+            )
             
             # Calculate frame skip for desired inference FPS
             frame_skip = max(1, int(fps / inference_fps))
@@ -141,6 +145,8 @@ class VideoProcessor:
                     })
                 
                 frame_idx += 1
+                if frame_idx > settings.max_video_frames:
+                    raise ValueError("Video frame limit exceeded")
                 
                 # Yield control periodically
                 if frame_idx % 30 == 0:

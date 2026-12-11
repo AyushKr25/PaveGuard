@@ -38,3 +38,22 @@ export function isAllowedAiRequest(method: string, segments: string[]): boolean 
   }
   return false;
 }
+
+// Resource limits applied before any bytes reach the AI service (check 16).
+export function aiBodyLimitBytes(segments: string[]): number {
+  const path = segments.join('/');
+  if (path === 'predict/video') return 500 * 1024 * 1024;
+  if (path === 'predict/image') return 10 * 1024 * 1024;
+  if (path === 'predict/frame' || path === 'track/frame') return 5 * 1024 * 1024;
+  if (path === 'severity') return 64 * 1024;
+  return 0;
+}
+
+export function aiTimeoutMs(method: string, segments: string[]): number {
+  const path = segments.join('/');
+  if (path === 'predict/video') return 300_000;
+  if (path.startsWith('jobs/') && path.endsWith('/result')) return 300_000;
+  if (path === 'predict/image') return 60_000;
+  if (path === 'predict/frame' || path === 'track/frame' || path === 'severity') return 30_000;
+  return 15_000;
+}

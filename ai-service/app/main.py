@@ -31,11 +31,14 @@ from app.security import (
     VIDEO_TYPES,
     read_json_body,
     validate_frame_payload,
+    validate_image_dimensions,
     validate_inference_fps,
     validate_threshold,
     validate_timestamp,
     validate_upload,
 )
+from app.malware import scan_upload
+from app.rate_limit import RateLimitMiddleware
 
 # Configure logging
 logging.basicConfig(level=settings.log_level.upper())
@@ -139,13 +142,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS middleware
+# Rate limiting is registered first so CORS remains the outermost middleware
+# and 429 responses still carry the CORS headers browsers need to read them.
+app.add_middleware(RateLimitMiddleware)
+
+# CORS: explicit origins, methods and headers. The service authenticates with a
+# shared secret header, not cookies, so credentials are disabled.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=[
+        "Accept",
+        "Content-Type",
+        "Origin",
+        "X-AI-Service-Secret",
+        "X-User-Id",
+    ],
+    expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+    max_age=600,
 )
 
 
@@ -218,12 +234,14 @@ async def predict_image(
         raise HTTPException(status_code=503, detail="Model not loaded")
 
     await validate_upload(file, IMAGE_TYPES, settings.max_upload_size)
+    await scan_upload(file)
     confidence_threshold = validate_threshold(confidence_threshold, "confidence_threshold")
     iou_threshold = validate_threshold(iou_threshold, "iou_threshold")
 
     try:
         # Load image
         image = await load_image_from_upload(file, max_bytes=settings.max_upload_size)
+        validate_image_dimensions(image, settings.max_image_pixels)
         
         # Run inference
         start_time = time.time()
@@ -294,6 +312,7 @@ async def _predict_frame_body(body: dict):
     try:
         # Decode base64 image
         image = base64_to_image(image_base64)
+        validate_image_dimensions(image, settings.max_image_pixels)
 
         # Run inference
         start_time = time.time()
@@ -370,6 +389,7 @@ async def predict_video(
         raise HTTPException(status_code=503, detail="Video processor not available")
 
     await validate_upload(file, VIDEO_TYPES, settings.max_upload_size)
+    await scan_upload(file)
     confidence_threshold = validate_threshold(confidence_threshold, "confidence_threshold")
     iou_threshold = validate_threshold(iou_threshold, "iou_threshold")
     inference_fps = validate_inference_fps(inference_fps)

@@ -1,4 +1,4 @@
-# Security Review — Checks 1–10
+# Security Review — Checks 1–20
 
 Last updated: 2026-12-11
 Scope: PaveGuard / SmartPothole (Next.js frontend, FastAPI AI service, hosted Supabase).
@@ -7,11 +7,14 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 **PENDING** = code ready, external credential required to finish live verification;
 **LIVE VULNERABLE** = the fix exists in code but the hosted database is still exploitable.
 
-> **Open critical item:** Check 8’s database migration is **not applied** to the
-> hosted Supabase project. A live probe on 2026-12-11 confirmed that any signed-in
-> user can promote themselves to `ADMIN` through PostgREST. The code fix is ready
-> and validated; only a credential with access to project `dtrujjdvgrfudcwesxam`
-> is missing. See [section 8](#8-role-management-and-privileged-fields--live-vulnerable).
+> **Open critical item:** the pending database migrations are **not applied** to
+> the hosted Supabase project. Live probes on 2026-12-11 confirmed that any
+> signed-in user can promote themselves to `ADMIN` through PostgREST (check 8),
+> and that three `SECURITY DEFINER` RPCs return other users' statistics and
+> nearby detections (check 17). The code fixes are ready and regression-tested;
+> only a credential with access to project `dtrujjdvgrfudcwesxam` is missing.
+> Apply everything with `python scripts/security/apply_pending_migrations.py`
+> after setting `SUPABASE_MGMT_TOKEN` in the process environment.
 
 | # | Check | Status |
 |---|---|---|
@@ -25,6 +28,16 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 | 8 | Role management and privileged fields | **LIVE VULNERABLE** — code ready, hosted apply blocked |
 | 9 | Authentication and session lifecycle | DONE |
 | 10 | AI integration trust boundaries | DONE |
+| 11 | XSS, CSP and security headers | DONE |
+| 12 | Upload/download validation and storage isolation | **PENDING** hosted bucket-limit migration; code and isolation probes pass |
+| 13 | Secrets and CI/CD handling | DONE |
+| 14 | SQL injection and request schemas | DONE |
+| 15 | JWT and token policy | DONE |
+| 16 | Rate limits, proxy and resource limits | DONE |
+| 17 | RLS, views, functions, storage and cross-user isolation | **LIVE VULNERABLE** — migration ready, hosted RPC leaks confirmed |
+| 18 | Secure randomness and token generation | DONE |
+| 19 | CSRF | DONE |
+| 20 | CORS | DONE |
 
 ---
 
@@ -248,27 +261,226 @@ Do not consider check 8 closed on production before the probe passes.
 
 ---
 
+## 11. XSS, CSP and security headers — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| No Content-Security-Policy; inline script injection had no browser-level backstop. | `frontend/src/middleware.ts` issues a per-request nonce CSP (`frontend/src/lib/csp.ts`). Production uses `script-src 'self' 'nonce-…' 'strict-dynamic'` without `unsafe-inline`/`unsafe-eval`, plus `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'` and `upgrade-insecure-requests`. `unsafe-eval` is development-only. |
+| A nonce would be reused by statically rendered pages. | Root layout is `export const dynamic = 'force-dynamic'`; the nonce is passed through request headers to `next-themes`, whose blocking script previously lacked a nonce. |
+| Legacy `/ai/:path*` rewrite bypassed the authenticated proxy. | Removed from `frontend/next.config.js`. API responses now also get a deny-all CSP. |
+| Leaflet markers interpolated values into `divIcon` HTML strings. | `frontend/src/app/map/page.tsx` builds marker DOM nodes and assigns labels with `textContent`; no application source uses `dangerouslySetInnerHTML`, `innerHTML`, `eval` or `new Function`. |
+| Obsolete `X-XSS-Protection` and framework fingerprinting. | Removed; `poweredByHeader: false`. `nosniff`, `X-Frame-Options: DENY`, strict referrer policy, permissions policy, CORP and production HSTS remain. |
+
+### Evidence
+- `frontend/src/__tests__/security/xss-csp.test.ts` — 8 tests covering sinks, production/development CSP, nonce entropy, API CSP, marker safety and origin decisions.
+- Live `GET /` → `200`; 16/16 script tags carried the request nonce (24 base64 characters); CSP contained `strict-dynamic` and no `unsafe-inline` scripts.
+- `npm run typecheck` and `npm run build` pass; every page is server-rendered with a fresh nonce.
+
+---
+
+## 12. Upload/download validation and storage isolation — PENDING hosted migration
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Filenames were not checked for traversal, hidden names, control characters or MIME/extension mismatches. | `ai-service/app/security.py` and `frontend/src/lib/ai-api.ts` reject those names, empty files and oversized files. Original filenames are never used as storage paths. |
+| Encoded images/videos could exhaust memory or CPU. | Image pixel cap, video dimension/frame caps, and streamed upload writes with a hard byte limit. Live frames reject non-image data URLs before decoding. |
+| Storage buckets had no server-side MIME allowlists and object names were only folder-scoped. | `supabase/migrations/20261212000001_storage_hardening.sql` sets private/public flags, `allowed_mime_types`, size limits, extension/traversal checks and owner-folder policies; managers get read-only operational media access. |
+| No malware-scanning integration existed. | `ai-service/app/malware.py` supports ClamAV INSTREAM. With `AI_MALWARE_SCAN_REQUIRED=true`, unscannable or infected uploads fail closed (`503`/`400`). It is off in this local environment because no ClamAV service is installed. |
+| Downloads must not become public object URLs. | Buckets remain private (avatars excepted); detection UI uses short-lived Supabase signed URLs, never `getPublicUrl`. |
+
+### Evidence
+- `ai-service/tests/test_ai_trust.py` covers spoofed magic bytes, SVG, traversal, mismatched extensions, decompression bombs, video metadata, streaming limits and fail-closed scanning.
+- `frontend/src/lib/ai-api.test.ts` — 9 tests for MIME/extension/name/size rules.
+- `frontend/src/__tests__/security/storage-database.test.ts` — migration/policy guards.
+- Live `verify_cross_user.py`: owner upload PASS, cross-user signed URL denied, cross-user object download denied.
+- Real PostgreSQL (PGlite) execution: storage migration applies cleanly; owner upload accepted, cross-user folder/executable/traversal inserts denied, owner-only SELECT and manager read-only access verified.
+- **Pending:** the bucket-limit/policy migration is not applied to hosted Supabase. No cross-user storage read was possible in the live probe; apply the migration to enforce the new MIME/size/name rules there.
+
+---
+
+## 13. Secrets and CI/CD handling — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Deploy scripts wrote the service-role key, AI secret and internal secret to `frontend/.env.production` and printed generated secrets. | `scripts/deploy.sh`, `scripts/deploy.ps1` and `scripts/deploy-one-command.sh` now write public `NEXT_PUBLIC_*` values only. Server-only values must be configured in Vercel/GitHub secret stores and are never echoed. |
+| `.env.production` and other local env variants could be committed accidentally. | `.gitignore` now ignores `.env.*` (with `!.env.example`) and `.deploy-secrets.env`. |
+| Secret scanning did not cover deleted content in git history. | `scripts/security/secret_scan.py` scans every commit diff, exact ignored-env values, tracked env files and common token formats without printing secret values. CI uses `fetch-depth: 0` and read-only contents permission. |
+
+### Evidence
+- `frontend/src/__tests__/security/secrets.test.ts` — 5 regression tests for env-file contents, secret printing, history scanning and ignore rules.
+- `python scripts/security/secret_scan.py` → 316 files + 11 history commits scanned, `confidential_findings: []`, PASS.
+- `.github/workflows/security-secrets.yml` runs the full-history scan on push/PR.
+- Continue to rotate any credential previously pasted into chat or terminal history; no such value is stored in this repository.
+
+---
+
+## 14. SQL injection and request schemas — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Management routes parsed JSON/query parameters ad hoc, allowing unknown fields, malformed UUIDs and unbounded values. | Added strict Zod schemas in `frontend/src/lib/validation.ts` for role updates, moderation, settings and detection list queries. Routes reject invalid input with `400` and do not echo raw values. |
+| SQL/string injection risk had to be ruled out rather than assumed. | Browser/server data access uses Supabase/PostgREST parameterised builders; there is no string-built SQL in the Next.js or FastAPI application. SQL functions use typed parameters, not dynamic query strings. |
+| RPC arguments were unbounded. | Hardened functions validate coordinates and clamp radius (1–50,000 m), limit (1–500) and cleanup age (1–3650 days). |
+
+### Evidence
+- `frontend/src/__tests__/security/input-validation.test.ts` — malformed UUIDs, unknown fields, invalid roles/statuses, oversized values and injection-shaped limits are rejected.
+- `frontend/src/app/api/admin/users/route.ts`, `admin/settings/route.ts`, `manager/detections/route.ts` all use the schemas.
+
+---
+
+## 15. JWT and token policy — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Token verification policy needed to be explicit at every trust boundary. | Middleware, `requireRole` and the AI proxy call Supabase `auth.getUser`, which verifies the token with Auth; they do not trust an unverified `getSession` payload. |
+| The Zustand auth store still held access/refresh tokens in memory (and its type made accidental persistence easy). | Removed `session`/`setSession` and both token fields entirely. The Supabase client is the sole owner of tokens; persisted auth state contains only the display profile. |
+| Service-role client could accidentally create a persistent session. | `autoRefreshToken: false` and `persistSession: false` are enforced. |
+| Token lifetime/rotation and password-change policy were undocumented configuration. | `supabase/config.toml`: 1-hour JWT expiry, refresh rotation, 10-second reuse interval, 24-hour reauthentication interval, minimum password length 8 and secure password change. Password changes revoke other/global sessions as appropriate. |
+
+### Evidence
+- `frontend/src/__tests__/security/session-randomness.test.ts` checks verified-token calls, token-free stores, service-client flags and auth configuration.
+- Existing live auth checks still pass: anonymous protected page `307`, anonymous API `401`, authenticated proxy health `200`.
+
+---
+
+## 16. Rate limits, proxy and resource limits — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| No application rate limiting existed. | `frontend/src/lib/rate-limit.ts` adds a bounded fixed-window limiter in middleware: live frames 900/min, images 60/min, video jobs 12/min, other AI routes 300/min, management routes 120/min. Responses use `429` with `Retry-After`. |
+| The AI service could still be abused directly inside a trusted network. | `ai-service/app/rate_limit.py` applies a second per-user/per-IP limiter. Health/readiness probes are exempt. |
+| Client IP headers are spoofable. | `request.ip` is preferred; `X-Forwarded-For` is honoured only with `TRUST_PROXY_HEADERS=true`. |
+| The proxy buffered every request body and used a blanket 300-second timeout. | `/api/ai/*` now streams request bodies with per-endpoint byte limits (image 10 MB, frame 5 MB, video 500 MB, severity 64 KB) and timeouts (15 s–300 s). Oversized declared or streamed bodies return `413`. |
+| AI CORS/rate-limit responses could lose browser-readable headers. | Rate limiting is registered inside CORS so allowed origins receive consistent headers. |
+
+### Evidence
+- `frontend/src/__tests__/security/rate-limit.test.ts` and `ai-service/tests/test_rate_limit.py` cover windows, isolation, limits, trusted identity and `429` behavior.
+- Live: 13 authenticated video-job requests → twelve `422` validation responses followed by `429`.
+- Live authenticated proxy health → `200`; a real 640×480 JPEG frame streamed through `/api/ai/predict/frame` → `200`.
+- **Deployment note:** these limits are per instance. Use Redis/Upstash (frontend) and a shared limiter or API gateway (AI) if running multiple replicas.
+
+---
+
+## 17. RLS, views, functions, storage and cross-user isolation — LIVE VULNERABLE
+
+### Findings and fixes
+- All application tables already have RLS enabled. **No SQL views exist** in the migration history, so there is no `security_invoker`/definer-view issue to fix.
+- PostgreSQL grants function execution to `PUBLIC` by default. Existing `GRANT ... TO authenticated` statements did not remove that implicit grant.
+- `supabase/migrations/20261212000002_harden_database_functions.sql`:
+  - revokes `PUBLIC`/`anon` execution and grants only the required role;
+  - pins `search_path` on every definer function;
+  - adds owner/manager checks to `get_user_detection_stats`, `aggregate_track_severity`, `get_detections_near` and `update_road_scan_stats`;
+  - restricts admin/maintenance functions to service role (admin stats also accepts ADMIN);
+  - adds an owner-column immutability trigger for detections, sessions, jobs, preferences, road scans, reports and feedback;
+  - validates and bounds RPC arguments.
+- Storage hardening is in the companion migration described in check 12.
+
+### Live confirmation (2026-12-11)
+`python scripts/security/verify_cross_user.py` created two disposable USER accounts and cleaned them up afterward:
+
+- **PASS (9):** cross-user table read/update/delete, insert into another account, owner reassignment, owner upload, cross-user signed URL, cross-user download, victim row unchanged.
+- **FAIL (3), confirming the hosted vulnerability:**
+  - `get_user_detection_stats` called by user A with user B's UUID returned B's statistics (`HTTP 200`).
+  - `aggregate_track_severity` accepted another user's detection UUID (`HTTP 200`).
+  - `get_detections_near` returned another user's detection and two pre-existing third-party detections near the probe coordinates.
+
+The code fix is ready; the hosted project remains vulnerable until the migration is applied.
+
+### Migration execution evidence
+All three migrations were executed against real PostgreSQL (PGlite) with Supabase
+`auth`/`storage` stubs. **18/18 checks passed**, including cross-user stats and
+track aggregation `42501`, own-stat queries still working, USER-scoped nearby
+results, manager visibility, owner-trigger rejection, storage traversal/extension
+rejection, and least-privilege `has_function_privilege` assertions.
+
+### Apply and verify
+```powershell
+$env:SUPABASE_MGMT_TOKEN = '<token with access to dtrujjdvgrfudcwesxam>'
+python scripts/security/apply_pending_migrations.py
+Remove-Item Env:SUPABASE_MGMT_TOKEN
+```
+The script applies all three pending migrations (91 statements) fail-fast, never writes the token to disk, and runs the role-escalation and cross-user probes. `--dry-run` previews every statement without a token.
+
+---
+
+## 18. Secure randomness and token generation — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Security-sensitive randomness needed a source audit. | No `Math.random()` exists in application source. IDs use `crypto.randomUUID()` (frontend) and `uuid.uuid4()` (AI jobs). CSP nonces use `crypto.getRandomValues` with 18 random bytes. |
+| Jest replaced the whole crypto object with a predictable UUID mock, weakening nonce/randomness tests. | `frontend/jest.setup.ts` now installs real Web Crypto and only supplies a fallback when `randomUUID` is unavailable. |
+| Custom reset/session tokens could have been generated insecurely. | None exist: Supabase Auth owns password reset, access and refresh token generation/storage. Probe credentials use Python `secrets`. |
+
+### Evidence
+- `frontend/src/__tests__/security/session-randomness.test.ts` scans source for weak randomness and checks CSPRNG usage.
+- `xss-csp.test.ts` verifies two nonces differ and have sufficient length/encoding.
+
+---
+
+## 19. CSRF — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Cookie-authenticated state changes relied only on route authentication. | Every `/api/*` state-changing request is checked in middleware **before** the route handler. `Sec-Fetch-Site: cross-site`, untrusted `Origin`, `Origin: null`, and untrusted `Referer` are rejected with `403`. |
+| An allowlist had to work in development and production without trusting arbitrary hosts. | Allowed origins are the request's own origin, configured app/Vercel origins, and localhost only outside production. Requests with no Origin/Referer are allowed for non-browser clients, which cannot ride a victim's cookies. |
+| State changes through safe methods. | Only `GET`/`HEAD`/`OPTIONS` are treated as safe; management mutations use PATCH/POST and are covered. Login/reset token handling is performed by Supabase Auth, not a cookie-mutating app form endpoint. |
+
+### Evidence
+- `frontend/src/__tests__/security/csrf-cors.test.ts` covers evil/opaque/cross-site origins, same-origin and CLI requests.
+- Live authenticated and unauthenticated cross-origin POSTs to `/api/ai/predict/frame` → `403`; same-origin authenticated inference → `200`.
+
+---
+
+## 20. CORS — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| AI CORS used `allow_credentials=True` with wildcard methods and headers. | `ai-service/app/main.py` now uses configured origins only, `allow_credentials=False`, methods `GET/POST/OPTIONS`, and explicit headers (`Content-Type`, `X-AI-Service-Secret`, `X-User-Id`, `Accept`, `Origin`). Only rate-limit headers are exposed. |
+| The frontend must not become a cross-origin API for arbitrary sites. | Next.js emits no `Access-Control-Allow-Origin` or credential headers; browser access is same-origin. Cross-origin state changes are denied by check 19. |
+| Preflight behavior needed verification, not just configuration review. | Middleware tests exercise allowed and unknown origins directly. |
+
+### Evidence
+- `ai-service/tests/test_rate_limit.py` checks CORS options and preflight behavior.
+- Live AI preflight from `http://localhost:3000` → `200`, `Access-Control-Allow-Origin: http://localhost:3000`, no credentials header.
+- Live preflight from `https://evil.example` → `400`, with no allow-origin header.
+
+---
+
 ## Verification summary
 
 ```
-frontend:  npm test -- --runInBand   → 6 suites, 94 tests passed
-frontend:  npm run typecheck         → passed
-frontend:  npm run build             → passed (lint warnings only)
-ai-service python -m pytest tests/ -q → 26 passed
-secrets:   python scripts/security/secret_scan.py → PASS (0 findings)
-live AI:   scripts/security/verify_ai_trust.py    → 10/10 PASS
-live HTTP: proxy 401/200/404, admin 401/200/403, dashboard 307, landing 200
-live roles: USER/MANAGER/ADMIN guard matrix     → 10/10 PASS
-live auth:  callback open-redirect matrix       → 6/6 PASS
-PGlite:    role/status/owner guards             → 7/7 PASS
-hosted DB: self-promotion probe                 → FAIL (live vulnerable; migration not applied)
+frontend:  npx jest --runInBand       → 13 suites, 140 tests passed
+frontend:  npm run typecheck          → passed
+frontend:  npm run build              → passed (lint warnings only)
+ai-service python -m pytest tests/ -q → 38 passed
+secrets:   python scripts/security/secret_scan.py → 316 files + 11 commits, 0 findings
+live CSP:  GET / 200; 16/16 scripts nonce'd; no unsafe-inline scripts
+live auth: anonymous dashboard 307, anonymous AI 401, authenticated health 200
+live CSRF: cross-origin frame POST 403; same-origin real JPEG frame 200
+live rate: 13 video-job requests → 12×422 then 429
+live CORS: allowed-origin preflight 200/no credentials; evil origin 400
+live AI:   scripts/security/verify_ai_trust.py    → 10/10 PASS (earlier run)
+live roles: USER/MANAGER/ADMIN guard matrix       → 10/10 PASS (earlier run)
+live auth:  callback open-redirect matrix         → 6/6 PASS (earlier run)
+PGlite:    role/status/owner guards               → 7/7 PASS (earlier run)
+PGlite:    all 3 migrations + RPC/storage isolation → 18/18 PASS
+hosted DB: cross-user isolation probe             → 9 PASS / 3 FAIL (RPC migration not applied)
+hosted DB: self-promotion probe                   → FAIL (live vulnerable; migration not applied)
 ```
 
-## Remaining 30-check backlog (not part of this pass)
+## Remaining backlog (not part of this pass)
 
-Checks 11–30 from the broader checklist (XSS, CSRF, CORS, security headers/CSP,
-upload/storage hardening, rate limiting, resource exhaustion, schema validation,
-error disclosure, audit logging, privacy/GPS, retention/deletion, SSRF,
-dependencies, Docker/deploy config, TLS, method validation, camera/location
-permissions, backup/recovery) are **not yet reviewed** and are not claimed as
-complete here.
+Checks 21–30 from the broader checklist (error disclosure, audit logging,
+privacy/GPS, retention/deletion, SSRF, dependencies, Docker/deploy config, TLS,
+method validation, camera/location permissions, backup/recovery) are **not yet
+reviewed** and are not claimed as complete here. Checks 4–7 remain N/A because
+the product has no commerce system.
