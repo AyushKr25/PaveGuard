@@ -10,7 +10,7 @@ pydantic-settings==2.14.2
 python-multipart==0.0.32
 numpy==2.5.1
 opencv-python-headless==5.1.0.95
-ultralytics==8.4.172
+ultralytics==8.4.231
 torch==2.13.0
 torchvision==0.28.0
 PyYAML==6.0.4
