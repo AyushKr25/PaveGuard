@@ -116,5 +116,6 @@ CREATE POLICY "Users can manage own avatar" ON storage.objects
         AND name !~ '(^|/)\.\.?(/|$)'
     );
 
-COMMENT ON TABLE storage.buckets IS
-    'Buckets are private except avatars; allowed_mime_types and file_size_limit are the server-side upload boundary (security check 12).';
+-- Note: the bucket limits above are the server-side upload boundary. A table
+-- COMMENT is intentionally omitted because hosted Supabase owns
+-- storage.buckets and the migration role cannot comment on it.

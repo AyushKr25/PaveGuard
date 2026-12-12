@@ -7,16 +7,12 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 **PENDING** = code ready, external credential required to finish live verification;
 **LIVE VULNERABLE** = the fix exists in code but the hosted database is still exploitable.
 
-> **Open critical item:** the pending database migrations are **not applied** to
-> the hosted Supabase project. Live probes on 2026-12-11 confirmed that any
-> signed-in user can promote themselves to `ADMIN` through PostgREST (check 8),
-> and that three `SECURITY DEFINER` RPCs return other users' statistics and
-> nearby detections (check 17). The code fixes are ready and regression-tested;
-> only a credential with access to project `dtrujjdvgrfudcwesxam` is missing.
-> The same pending set includes the service-role `revoke_user_sessions` RPC
-> used to invalidate a user's sessions after a role change (check 22).
-> Apply everything with `python scripts/security/apply_pending_migrations.py`
-> after setting `SUPABASE_MGMT_TOKEN` in the process environment.
+> **Hosted database migrations applied 2026-12-12.** All four pending migrations
+> were applied to project `dtrujjdvgrfudcwesxam` through the Supabase Management
+> API. Live probes then confirmed that self-promotion is blocked, cross-user
+> table/RPC/storage isolation holds, and role changes revoke the target user's
+> sessions. The Management API token was held in memory only and is not stored
+> in the repository. No hosted `LIVE VULNERABLE` or `PENDING` items remain.
 
 | # | Check | Status |
 |---|---|---|
@@ -27,21 +23,21 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 | 5 | Cart, checkout, orders | N/A |
 | 6 | Payments, refunds, transactions | N/A |
 | 7 | Coupons, referrals, loyalty | N/A |
-| 8 | Role management and privileged fields | **LIVE VULNERABLE** — code ready, hosted apply blocked |
+| 8 | Role management and privileged fields | DONE — hosted trigger verified |
 | 9 | Authentication and session lifecycle | DONE |
 | 10 | AI integration trust boundaries | DONE |
 | 11 | XSS, CSP and security headers | DONE |
-| 12 | Upload/download validation and storage isolation | **PENDING** hosted bucket-limit migration; code and isolation probes pass |
+| 12 | Upload/download validation and storage isolation | DONE — hosted bucket limits and policies verified |
 | 13 | Secrets and CI/CD handling | DONE |
 | 14 | SQL injection and request schemas | DONE |
 | 15 | JWT and token policy | DONE |
 | 16 | Rate limits, proxy and resource limits | DONE |
-| 17 | RLS, views, functions, storage and cross-user isolation | **LIVE VULNERABLE** — migration ready, hosted RPC leaks confirmed |
+| 17 | RLS, views, functions, storage and cross-user isolation | DONE — hosted isolation probes pass |
 | 18 | Secure randomness and token generation | DONE |
 | 19 | CSRF | DONE |
 | 20 | CORS | DONE |
 | 21 | Outbound URL fetching, SSRF, webhooks, redirects | DONE |
-| 22 | Session creation, cookie attributes, rotation, invalidation | **PENDING** hosted session-revoke RPC; cookies/rotation verified |
+| 22 | Session creation, cookie attributes, rotation, invalidation | DONE — hosted session revocation verified |
 | 23 | OAuth/OIDC/SAML validation | N/A — no external identity providers |
 | 24 | Prototype pollution and object merging | DONE |
 | 25 | ReDoS and regex complexity | DONE |
@@ -127,7 +123,7 @@ No code was invented for these checks.
 
 ---
 
-## 8. Role management and privileged fields — LIVE VULNERABLE
+## 8. Role management and privileged fields — DONE
 
 ### Critical finding
 The policy in `supabase/migrations/20240101000001_rls_policies.sql` was:
@@ -151,9 +147,9 @@ PATCH /rest/v1/profiles?id=eq.<self>
 {"role":"ADMIN"}
 ```
 
-Result: **HTTP 200**, profile role became `ADMIN`. The disposable account was
-deleted immediately. This confirms the hosted database still has the old
-permissive policy; the migration below has not been applied there.
+Result before the fix: **HTTP 200**, profile role became `ADMIN`. The disposable
+account was deleted immediately. After the migration was applied, the same
+probe returned `403` and the role stayed `USER`.
 
 ### Fix
 `supabase/migrations/20261211000001_prevent_profile_role_escalation.sql`:
@@ -179,47 +175,26 @@ role values constrained to `USER|MANAGER|ADMIN`.
   - service-role role change and verification still work.
 - Static regression: `frontend/src/__tests__/security/database-roles.test.ts`.
 - `scripts/security/verify_role_escalation.py` — live two-account probe (creates
-  disposable users, attacks, verifies, deletes). It is ready to run after the
-  migration is applied to the hosted project.
+  disposable users, attacks, verifies, deletes). It ran against the hosted
+  project on 2026-12-12 and passed 5/5.
 
-### Hosted apply (one command)
-The hosted project (`dtrujjdvgrfudcwesxam`) still needs this migration. No
-credential in this environment can apply it:
-
-- The Supabase CLI token in Windows Credential Manager belongs to an account
-  whose project list contains only `Home Ops 2`; the Management API returns
-  `403` for `dtrujjdvgrfudcwesxam`.
-- The in-app browser has no Supabase dashboard session.
-- There is no `pgpass`, database password, or linked PaveGuard checkout.
-- The GitHub repository has no Actions secrets, so a workflow cannot apply it.
-
-Run this from the repository root with a Management API token that has access
-to the project:
-
-```powershell
-$env:SUPABASE_MGMT_TOKEN = '<token>'
-python scripts/security/apply_pending_role_migration.py
-Remove-Item Env:SUPABASE_MGMT_TOKEN
-python scripts/security/verify_role_escalation.py
-```
-
-Preview the 19 statements without a token:
-`python scripts/security/apply_pending_role_migration.py --dry-run`.
-
-The script applies only `20261211000001_prevent_profile_role_escalation.sql`
-(19 statements; `$$` bodies validated), never writes the token to disk, and
-prints no secrets. Expected probe output:
+### Hosted apply and verification
+The migration was applied to hosted project `dtrujjdvgrfudcwesxam` on
+2026-12-12 with `python scripts/security/apply_pending_migrations.py`. The
+Management API token was held in memory only and is not stored in the
+repository. The live two-account probe then passed:
 
 ```
-PASS  self-promotion blocked (HTTP 4xx)
-PASS  cross-account promotion blocked (HTTP 4xx)
+PASS  self-promotion blocked (HTTP 403)
+PASS  cross-account promotion blocked (HTTP 204)
 PASS  normal profile update still works
 PASS  service-role role change still works
 PASS  role escalation is blocked at the database layer
 ```
 
-Until that command is run, the live database keeps the old permissive policy.
-Do not consider check 8 closed on production before the probe passes.
+The script applies only `20261211000001_prevent_profile_role_escalation.sql`
+(19 statements; `$$` bodies validated), never writes the token to disk, and
+prints no secrets. `--dry-run` previews the statements without a token.
 
 ---
 
@@ -291,7 +266,7 @@ Do not consider check 8 closed on production before the probe passes.
 
 ---
 
-## 12. Upload/download validation and storage isolation — PENDING hosted migration
+## 12. Upload/download validation and storage isolation — DONE
 
 ### Findings and fixes
 | Finding | Fix |
@@ -308,7 +283,7 @@ Do not consider check 8 closed on production before the probe passes.
 - `frontend/src/__tests__/security/storage-database.test.ts` — migration/policy guards.
 - Live `verify_cross_user.py`: owner upload PASS, cross-user signed URL denied, cross-user object download denied.
 - Real PostgreSQL (PGlite) execution: storage migration applies cleanly; owner upload accepted, cross-user folder/executable/traversal inserts denied, owner-only SELECT and manager read-only access verified.
-- **Pending:** the bucket-limit/policy migration is not applied to hosted Supabase. No cross-user storage read was possible in the live probe; apply the migration to enforce the new MIME/size/name rules there.
+- **Hosted verification (2026-12-12):** the bucket limits and storage policies were applied to `dtrujjdvgrfudcwesxam`. `verify_cross_user.py` then confirmed owner upload succeeds while cross-user signed URLs and object downloads are denied; no cross-user storage read was possible.
 
 ---
 
@@ -323,7 +298,7 @@ Do not consider check 8 closed on production before the probe passes.
 
 ### Evidence
 - `frontend/src/__tests__/security/secrets.test.ts` — 5 regression tests for env-file contents, secret printing, history scanning and ignore rules.
-- `python scripts/security/secret_scan.py` → 316 files + 11 history commits scanned, `confidential_findings: []`, PASS.
+- `python scripts/security/secret_scan.py` → 581 files + full git history scanned, `confidential_findings: []`, PASS.
 - `.github/workflows/security-secrets.yml` runs the full-history scan on push/PR.
 - Continue to rotate any credential previously pasted into chat or terminal history; no such value is stored in this repository.
 
@@ -379,7 +354,7 @@ Do not consider check 8 closed on production before the probe passes.
 
 ---
 
-## 17. RLS, views, functions, storage and cross-user isolation — LIVE VULNERABLE
+## 17. RLS, views, functions, storage and cross-user isolation — DONE
 
 ### Findings and fixes
 - All application tables already have RLS enabled. **No SQL views exist** in the migration history, so there is no `security_invoker`/definer-view issue to fix.
@@ -393,16 +368,17 @@ Do not consider check 8 closed on production before the probe passes.
   - validates and bounds RPC arguments.
 - Storage hardening is in the companion migration described in check 12.
 
-### Live confirmation (2026-12-11)
-`python scripts/security/verify_cross_user.py` created two disposable USER accounts and cleaned them up afterward:
+### Live verification (2026-12-12)
+After the migrations were applied, `python scripts/security/verify_cross_user.py` created two disposable USER accounts and cleaned them up afterward. All isolation checks passed:
 
-- **PASS (9):** cross-user table read/update/delete, insert into another account, owner reassignment, owner upload, cross-user signed URL, cross-user download, victim row unchanged.
-- **FAIL (3), confirming the hosted vulnerability:**
-  - `get_user_detection_stats` called by user A with user B's UUID returned B's statistics (`HTTP 200`).
-  - `aggregate_track_severity` accepted another user's detection UUID (`HTTP 200`).
-  - `get_detections_near` returned another user's detection and two pre-existing third-party detections near the probe coordinates.
+- cross-user detection read/update/delete and insert-into-another-account are blocked;
+- owner reassignment is rejected;
+- cross-user `get_user_detection_stats` and `aggregate_track_severity` calls return `42501`;
+- `get_detections_near` returns only the caller's rows;
+- owner upload succeeds while cross-user signed URLs and downloads are denied;
+- the victim row is unchanged after the attacks.
 
-The code fix is ready; the hosted project remains vulnerable until the migration is applied.
+The same probe had reported three failures (stats, track aggregation and nearby RPC) on 2026-12-11; those paths are now closed on the hosted project.
 
 ### Migration execution evidence
 All four migrations were executed against real PostgreSQL (PGlite) with Supabase
@@ -411,13 +387,15 @@ track aggregation `42501`, own-stat queries still working, USER-scoped nearby
 results, manager visibility, owner-trigger rejection, storage traversal/extension
 rejection, and least-privilege `has_function_privilege` assertions.
 
-### Apply and verify
+### Apply and verify (completed 2026-12-12)
+The four migrations were applied to `dtrujjdvgrfudcwesxam` through the Management API. The token was held in memory only and removed from the process environment afterward. For reproducibility:
+
 ```powershell
 $env:SUPABASE_MGMT_TOKEN = '<token with access to dtrujjdvgrfudcwesxam>'
 python scripts/security/apply_pending_migrations.py
 Remove-Item Env:SUPABASE_MGMT_TOKEN
 ```
-The script applies all four pending migrations (94 statements) fail-fast, never writes the token to disk, and runs the role-escalation and cross-user probes. `--dry-run` previews every statement without a token.
+The script applies all four security migrations (93 statements) fail-fast, never writes the token to disk, and runs the role-escalation and cross-user probes. `--dry-run` previews every statement without a token.
 
 ---
 
@@ -486,7 +464,7 @@ The script applies all four pending migrations (94 statements) fail-fast, never 
 
 ---
 
-## 22. Session creation, cookie attributes, rotation and invalidation — PENDING (hosted RPC)
+## 22. Session creation, cookie attributes, rotation and invalidation — DONE
 
 ### Findings and fixes
 | Finding | Fix |
@@ -500,7 +478,7 @@ The script applies all four pending migrations (94 statements) fail-fast, never 
 - `frontend/src/__tests__/security/sessions-integrations.test.ts` asserts cookie options on all clients, the HttpOnly rationale, the RPC migration guards and rotation config.
 - Live admin-SDK probe (disposable user, cleaned up): `admin.signOut(userId)` → `403`; `admin.signOut(userJwt)` → OK. This confirmed the defect fixed by the RPC.
 - PGlite execution of all four migrations: authenticated USER cannot call the RPC (`42501`), service role revokes exactly the target (`removed=1`), target sessions/tokens become 0, another user's session remains, and function privileges are service-role-only.
-- **Pending:** apply `20261212000003_revoke_user_sessions.sql` to hosted Supabase with the other migrations. Until then role changes still take effect immediately because every management route re-reads the profile role, but old refresh tokens are not revoked.
+- Hosted RPC probe (2026-12-12, disposable user, cleaned up): authenticated USER call → `403`; service-role call → `200 removed=1`; refreshing with the pre-revocation token → `400 refresh_token_not_found`. The migration is applied, so a role change now invalidates the target's refresh token while other users' sessions remain unaffected.
 
 ---
 
@@ -616,7 +594,7 @@ frontend:  npx jest --runInBand       → 16 suites, 178 tests passed
 frontend:  npm run typecheck          → passed
 frontend:  npm run build              → passed (lint warnings only, Next 14.2.35)
 ai-service python -m pytest tests/ -q → 38 passed
-secrets:   python scripts/security/secret_scan.py → 581 files + 12 commits, 0 findings
+secrets:   python scripts/security/secret_scan.py → 581 files + full history, 0 findings
 deps:      python scripts/security/dependency_scan.py → npm 28 (0 ungated HIGH/CRITICAL),
            pip-audit 0, gated_failures []
 PGlite:    4 migrations + RPC/storage/session isolation → 21/21 PASS
@@ -627,18 +605,19 @@ live:      safe AI config rejection           → 502 without private-host opt-i
 live CSP:  GET / 200; nonce present; no unsafe-inline script
 live API:  no-store + noindex; anonymous admin API 401
 live docs: AI /docs, /redoc, /openapi.json   → 404
-hosted DB: cross-user isolation probe        → 9 PASS / 3 FAIL (RPC migration not applied)
-hosted DB: self-promotion probe              → FAIL (live vulnerable; migration not applied)
+hosted DB: four migrations applied           → 93 statements OK
+hosted DB: self-promotion probe              → 5/5 PASS
+hosted DB: cross-user isolation probe        → 12/12 checks + summary PASS
+hosted DB: session revocation probe          → user 403, service 200 removed=1, refresh 400
 ```
 
 ## Open items
 
-- **Hosted database (checks 8, 12, 17, 22):** the four pending migrations are ready
-  and PGlite-tested but not applied to `dtrujjdvgrfudcwesxam`. Apply them with
-  `python scripts/security/apply_pending_migrations.py` once a Management API
-  token is available, then rerun `verify_role_escalation.py` and
-  `verify_cross_user.py`. This is the only reason check 22 is still PENDING and
-  checks 8/17 remain LIVE VULNERABLE.
+- **Hosted database (checks 8, 12, 17, 22):** resolved 2026-12-12. All four
+  migrations were applied to `dtrujjdvgrfudcwesxam` and the live probes passed.
+- **Credential hygiene:** the Management API token used for this run was supplied
+  interactively. Rotate it if it was pasted into chat or terminal history; it is
+  not stored in the repository.
 - **Framework upgrade (check 28):** Next 15/16 and React 19 migration is tracked;
   the current risk-based gate blocks new ungated HIGH/CRITICAL advisories.
 - Checks 4–7 remain N/A because the product has no commerce system.
