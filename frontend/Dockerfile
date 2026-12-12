@@ -27,6 +27,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/frontend ./frontend
 COPY package.json package-lock.json ./
 COPY frontend ./frontend
+# Git does not track empty directories. Keep the production COPY valid when
+# no public assets have been added yet.
+RUN mkdir -p /app/frontend/public
 
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY

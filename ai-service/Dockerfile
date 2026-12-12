@@ -6,7 +6,7 @@
 # See docs/DEPLOYMENT.md.
 
 # Build stage
-FROM python:3.11-slim-bookworm AS builder
+FROM python:3.12-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -17,10 +17,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Production runs on CPU. Install PyTorch's CPU-only wheels first so pip does
+# not pull the much larger CUDA dependency set from PyPI; the subsequent
+# requirements install reuses these pinned versions.
+RUN pip install --no-cache-dir --user \
+        --index-url https://download.pytorch.org/whl/cpu \
+        torch==2.13.0 torchvision==0.28.0 \
+    && pip install --no-cache-dir --user -r requirements.txt
 
 # Production stage
-FROM python:3.11-slim-bookworm AS production
+FROM python:3.12-slim-bookworm AS production
 
 WORKDIR /app
 
