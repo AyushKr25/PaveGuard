@@ -1,7 +1,7 @@
 # Minimal production dependencies for the ONNX CPU backend.
 # PyTorch, Torchvision, Ultralytics, and test tools are intentionally excluded
 # so small Docker hosts do not install or import the training/inference stack.
-fastapi==0.141.1
+fastapi==0.166.0
 uvicorn[standard]==0.52.0
 pydantic==2.13.4
 pydantic-settings==2.14.2
