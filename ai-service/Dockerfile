@@ -59,9 +59,10 @@ ENV PATH=/home/appuser/.local/bin:$PATH
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
-# First boot may download the model weights.
+# First boot may download the model weights. Honour AI_PORT or the platform's
+# PORT (Render uses PORT=10000 by default).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)" || exit 1
+    CMD python -c "import os, urllib.request; port = os.environ.get('AI_PORT') or os.environ.get('PORT') or '8000'; urllib.request.urlopen('http://127.0.0.1:%s/health' % port, timeout=5)" || exit 1
 
 # Expose port
 EXPOSE 8000

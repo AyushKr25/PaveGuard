@@ -170,6 +170,61 @@ If Vercel cannot install the npm workspace automatically, set:
 - Install Command: `cd .. && npm ci`
 - Build Command: `cd .. && npm run build --workspace=frontend`
 
+## Alternative: Render (AI) + Vercel (frontend)
+
+Yes, this works for a normal image-based deployment. The one limitation is
+Vercel's request-body limit: 4.5 MB by default (20 MiB on Pro/Enterprise with
+the beta opt-in), so large images and videos will fail. If you need the full
+10 MB image / 500 MB video path, deploy the frontend on Render as well
+instead of Vercel.
+
+### AI service on Render
+
+1. Create a **Web Service** and connect the GitHub repository.
+2. Settings:
+   - **Root Directory**: `ai-service`
+   - **Runtime**: Docker
+   - **Dockerfile Path**: `Dockerfile`
+   - **Health Check Path**: `/health`
+   - **Instance Type**: at least **2 GB RAM** (paid). The free 512 MB
+     instance will likely run out of memory loading YOLO/PyTorch.
+3. Add the same AI variables from step 2, with these differences:
+   - Do **not** set `AI_PORT`. Render injects `PORT` (10000 by default) and
+     the app now honors it automatically.
+   - `AI_MODEL_URL` still points at the public model asset.
+   - `AI_SERVICE_SECRET` must match the frontend value.
+   - `AI_CORS_ORIGINS` is the Vercel production origin as a JSON array.
+4. Deploy and wait for the model download. Verify:
+
+```bash
+curl https://<service>.onrender.com/health
+```
+
+5. Render's free tier spins down after inactivity. A cold start re-downloads
+   the 40 MB model and reloads PyTorch, so use a paid always-on instance for
+   a production deployment.
+
+### Frontend on Vercel
+
+Follow **Option B** above, replacing `AI_SERVICE_URL` with the Render URL.
+Set `NEXT_PUBLIC_APP_URL` to the Vercel production URL, and add that URL to
+Supabase Auth's Site URL and redirect list.
+
+If Vercel's upload limit is a blocker, create a second Render Web Service for
+the frontend instead:
+
+- **Root Directory**: repository root
+- **Runtime**: Docker
+- **Dockerfile Path**: `frontend/Dockerfile`
+- **Health Check Path**: `/`
+- Build variables: the `NEXT_PUBLIC_*` values from Option A
+- Runtime variables: `SUPABASE_SERVICE_ROLE_KEY`, `AI_SERVICE_SECRET`,
+  `AI_SERVICE_URL`, `TRUST_PROXY_HEADERS=true`
+- Use the Render service URL as `NEXT_PUBLIC_APP_URL`
+
+Render avoids Vercel's function body limit, but check Render's own
+request-size and timeout limits before relying on 500 MB video uploads.
+
 ## 4. Configure Supabase Auth
 
 1. Open **Authentication -> URL Configuration**.

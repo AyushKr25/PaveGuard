@@ -517,11 +517,16 @@ async def general_exception_handler(request: Request, exc: Exception):
 
 if __name__ == "__main__":
     app.state.start_time = time.time()
+    # Render (and some other platforms) inject PORT. An explicit AI_PORT still
+    # wins so Docker/Railway deployments can pin 8000. Uvicorn's reloader is a
+    # development tool and is disabled unless AI_RELOAD=true.
+    port = settings.port if os.environ.get("AI_PORT") else int(os.environ.get("PORT", settings.port))
+    reload_enabled = os.environ.get("AI_RELOAD", "false").strip().lower() in {"1", "true", "yes", "on"}
     uvicorn.run(
         "app.main:app",
         host=settings.host,
-        port=settings.port,
+        port=port,
         workers=settings.workers,
         log_level=settings.log_level,
-        reload=True,
+        reload=reload_enabled,
     )
