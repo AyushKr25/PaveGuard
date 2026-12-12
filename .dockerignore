@@ -1,0 +1,22 @@
+# Build context for the frontend image (repo root).
+# Build with: docker build -f frontend/Dockerfile .
+.git
+.github
+.vercel
+node_modules
+**/node_modules
+**/.next
+.env
+.env.*
+!.env.example
+frontend/.env*
+ai-service
+supabase
+ml
+datasets
+data
+docs
+review.txt
+*.log
+**/__pycache__
+**/*.pyc

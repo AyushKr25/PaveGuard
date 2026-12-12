@@ -14,6 +14,11 @@ env:
 # job exports which repository secrets are configured. Build/deploy jobs then
 # skip cleanly (no red X) until the secrets are added under
 # Settings -> Secrets and variables -> Actions.
+#
+# Vercel CLI deploys need three values: VERCEL_TOKEN, VERCEL_ORG_ID and
+# VERCEL_PROJECT_ID. The simpler option is to connect the repository in the
+# Vercel dashboard and let its Git integration deploy; in that case leave these
+# secrets unset and the deploy jobs are skipped.
 jobs:
   check-secrets:
     runs-on: ubuntu-latest
@@ -26,7 +31,7 @@ jobs:
         id: check
         env:
           HAS_DOCKER: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-          HAS_VERCEL: ${{ secrets.VERCEL_TOKEN != '' }}
+          HAS_VERCEL: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
           HAS_RAILWAY: ${{ secrets.RAILWAY_TOKEN != '' }}
         run: |
           echo "has_docker=$HAS_DOCKER" >> "$GITHUB_OUTPUT"
@@ -84,6 +89,9 @@ jobs:
     defaults:
       run:
         working-directory: ./frontend
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

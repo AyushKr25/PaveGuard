@@ -1,0 +1,12 @@
+# Keep model weights and local runtime state out of the build context.
+# The container downloads AI_MODEL_URL at startup (see docker-entrypoint.sh).
+models/
+uploads/
+temp/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.env
+.env.*

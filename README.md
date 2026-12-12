@@ -124,27 +124,25 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ### 5. Production Deployment
 
-#### Frontend (Vercel)
+See **[docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md)** for the
+complete, verified runbook: Railway (frontend + AI), Vercel (frontend
+alternative), Supabase Auth setup, the first-admin bootstrap,
+environment-variable tables, and verification. The older
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) is retained for its Kubernetes,
+monitoring, scaling, and rollback reference sections.
 
-1. Connect repository to Vercel
-2. Add environment variables from `.env.example`
-3. Deploy
+Key points:
 
-#### AI Service (Docker)
+1. Publish `ai-service/models/best.pt` as a GitHub Release asset (the file is
+   gitignored) and set `AI_MODEL_URL` on the AI service. The container
+   downloads it on first boot.
+2. Deploy the AI service from `ai-service/Dockerfile`.
+3. Deploy the frontend from `frontend/Dockerfile` (Railway, full upload
+   support) or import the repo into Vercel (4.5 MB request-body limit).
+4. Set the Supabase Site URL/redirect URLs and promote the first admin.
 
-```bash
-# Build production image
-docker build -t smartpothole-ai-service ./ai-service --target production
-
-# Run with GPU support
-docker run -d \
-  --gpus all \
-  -p 8000:8000 \
-  -v /path/to/models:/app/models \
-  -v /path/to/config:/app/config \
-  --env-file .env.production \
-  smartpothole-ai-service
-```
+The hosted Supabase database is already migrated; do not run `supabase db
+reset` against it.
 
 ## Project Structure
 

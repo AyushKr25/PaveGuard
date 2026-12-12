@@ -1,5 +1,14 @@
 # SmartPothole AI - Deployment Guide
 
+> **Status:** This is the original deployment guide, retained for its
+> Kubernetes, local-development, monitoring, scaling, and rollback sections.
+> The verified, current production path is in
+> **[DEPLOYMENT_RUNBOOK.md](DEPLOYMENT_RUNBOOK.md)**. The hosted Supabase
+> project is already migrated, the current model is a YOLO **detection**
+> model, and production weights are downloaded through `AI_MODEL_URL` rather
+> than mounted. Where this guide differs, the runbook and the actual model
+> configuration win.
+
 ## Prerequisites
 
 ### Required Accounts
@@ -292,6 +301,11 @@ AI_PROFILE_ACCURACY_MODEL=yolo11m-seg.pt  # ~35 FPS
 ## 5. Local Development
 
 ### Using Docker Compose
+> **Note:** the production Dockerfiles were updated for the npm-workspace
+> layout and the hosted deployment. The legacy Compose files are not the
+> supported production path. For local development, use the manual commands
+> below or run the frontend and AI service directly.
+
 ```bash
 # Copy environment template
 cp .env.example .env.local
