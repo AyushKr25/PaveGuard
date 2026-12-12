@@ -7,8 +7,8 @@ Supabase database is already migrated; deployment is the remaining work.
 
 | Component | Platform | Notes |
 | --- | --- | --- |
-| Frontend (Next.js 14) | Railway (recommended) or Vercel | Railway supports 10 MB images and 500 MB videos. Vercel's default function body limit is 4.5 MB. |
-| AI service (FastAPI + YOLO) | Railway (Docker) | CPU inference is supported. Model weights are downloaded at first boot. |
+| Frontend (Next.js 14) | Railway or Render (full uploads), or Vercel | Railway/Render support 10 MB images and large videos. Vercel's default function body limit is 4.5 MB. |
+| AI service (FastAPI + YOLO) | Railway or Render (Docker) | CPU inference is supported. Model weights are downloaded at first boot. |
 | Database, Auth, Storage | Supabase (hosted) | Project `dtrujjdvgrfudcwesxam`; all migrations are applied. |
 | Model weights | GitHub Release asset or object storage | `best.pt` is gitignored; never commit it. |
 
@@ -153,30 +153,34 @@ SSRF protection and is only for local plain-HTTP AI services.
 ### Option B: Vercel (simplest, but limited uploads)
 
 1. Import the GitHub repository in Vercel.
-2. Set **Root Directory** to `frontend` and framework to Next.js.
-3. Add the same frontend variables from Option A (public and server-only).
+2. Set **Root Directory** to `frontend` and framework to Next.js. Leave
+   **Include files outside the root directory in the Build Step** enabled;
+   Vercel needs the root `package-lock.json` and workspace definition.
+3. Add `HUSKY=0` as a build variable. The repository uses Husky, and a Vercel
+   checkout has no `.git` directory for the hook installer.
+4. Add the same frontend variables from Option A (public and server-only).
    Set `NEXT_PUBLIC_APP_URL` to the Vercel production URL.
-4. Deploy.
+5. Deploy.
+
+Vercel installs npm-workspace dependencies from the repository root
+automatically. If the project does not, set the **Install Command** to
+`npm install --workspace=frontend` (it runs at the repository root) and leave
+the Build Command at the Next.js default.
 
 **Upload limit:** Vercel Functions accept 4.5 MB request bodies by default.
 Images above that limit and virtually all videos will fail with
 `413 FUNCTION_PAYLOAD_TOO_LARGE`. Vercel Pro/Enterprise can opt into 20 MiB
 with `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` and 4 GB function memory, but that
-still does not support the app's 500 MB video path. Use Railway if you need
-the full upload feature set.
-
-If Vercel cannot install the npm workspace automatically, set:
-
-- Install Command: `cd .. && npm ci`
-- Build Command: `cd .. && npm run build --workspace=frontend`
+still does not support the app's 500 MB video path. Use the Render or Railway
+frontend if you need the full upload feature set.
 
 ## Alternative: Render (AI) + Vercel (frontend)
 
-Yes, this works for a normal image-based deployment. The one limitation is
-Vercel's request-body limit: 4.5 MB by default (20 MiB on Pro/Enterprise with
-the beta opt-in), so large images and videos will fail. If you need the full
-10 MB image / 500 MB video path, deploy the frontend on Render as well
-instead of Vercel.
+This combination works for a normal image-based deployment. The one
+limitation is Vercel's request-body limit: 4.5 MB by default (20 MiB on
+Pro/Enterprise with the beta opt-in), so large images and videos will fail.
+If you need the full 10 MB image / 500 MB video path, deploy the frontend on
+Render as well instead of Vercel. No Railway account is required.
 
 ### AI service on Render
 
@@ -217,13 +221,19 @@ the frontend instead:
 - **Runtime**: Docker
 - **Dockerfile Path**: `frontend/Dockerfile`
 - **Health Check Path**: `/`
-- Build variables: the `NEXT_PUBLIC_*` values from Option A
-- Runtime variables: `SUPABASE_SERVICE_ROLE_KEY`, `AI_SERVICE_SECRET`,
-  `AI_SERVICE_URL`, `TRUST_PROXY_HEADERS=true`
-- Use the Render service URL as `NEXT_PUBLIC_APP_URL`
+- Variables: all the frontend values from Option A. Render automatically
+  translates service environment variables into Docker build arguments, and
+  `frontend/Dockerfile` declares only the public `NEXT_PUBLIC_*` values as
+  build arguments. Server-only secrets remain runtime configuration.
+- Use the Render service URL as `NEXT_PUBLIC_APP_URL`, then select **Save,
+  rebuild, and deploy** so the public value is baked into the image.
+- Do **not** set `PORT`. Render injects it and the standalone Next.js server
+  honors it automatically.
 
-Render avoids Vercel's function body limit, but check Render's own
-request-size and timeout limits before relying on 500 MB video uploads.
+Render web services do not impose a fixed request-body limit. Practical video
+limits are upload bandwidth, service disk space, and the app's five-minute
+video-upload/job-result proxy timeouts; test a representative video on the
+selected instance size before treating that path as production-ready.
 
 ## 4. Configure Supabase Auth
 
@@ -266,8 +276,8 @@ Run these checks after the first deploy:
 - Cross-origin `POST /api/ai/predict/image` is rejected with `403`.
 - `GET https://<ai-domain>/health` returns `200`.
 - `GET https://<ai-domain>/docs` returns `404`.
-- A large image (for example 8 MB) works on the Railway frontend. On Vercel
-  it may return `413`.
+- A large image (for example 8 MB) works on a Railway or Render frontend. On
+  Vercel it may return `413`.
 - The browser bundle does not contain `SUPABASE_SERVICE_ROLE_KEY` or
   `AI_SERVICE_SECRET`.
 
@@ -302,7 +312,7 @@ still needs `AI_MODEL_URL` at runtime.
 | `502` "AI service is unreachable" | `AI_SERVICE_URL` is wrong, the AI service is down, or it is a private URL. Use the public HTTPS domain. |
 | `502` "AI service is not configured safely" | A private/IP URL was configured. Do not set `AI_ALLOW_PRIVATE_SERVICE_URL` in production. |
 | `401` from the AI service | `AI_SERVICE_SECRET` differs between frontend and AI, or one side was not redeployed. |
-| `413` on upload | Vercel's function body limit. Use the Railway frontend or reduce file size. |
+| `413` on upload | Vercel's function body limit. Use the Render or Railway frontend or reduce file size. |
 | CORS error on direct AI calls | `AI_CORS_ORIGINS` must be a JSON array with the exact frontend origin. |
 | Auth email links go to localhost | Update the Supabase Site URL and redirect allow list. |
 | Frontend build fails at `npm ci` | Root context/Dockerfile path is wrong, or `package-lock.json` is missing. |
