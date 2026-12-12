@@ -8,11 +8,21 @@
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E)](https://supabase.com/)
 [![YOLO](https://img.shields.io/badge/YOLO-Ultralytics-00FFFF)](https://ultralytics.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue)](https://docker.com/)
-[![Vercel](https://img.shields.io/badge/Vercel-Deployed-black)](https://vercel.com/)
+[![Render](https://img.shields.io/badge/Render-Deployed-46E3B7)](https://render.com/)
 
 ## Overview
 
 SmartPothole AI is a comprehensive platform for detecting, analyzing, and mapping road potholes and damage using computer vision. It supports multiple input sources including static images, uploaded videos, live camera feeds, and mobile cameras.
+
+## Live Deployment
+
+| Component | URL |
+|-----------|-----|
+| Production frontend | [https://paveguard.onrender.com](https://paveguard.onrender.com) |
+| AI service health | [https://paveguard-ai.onrender.com/health](https://paveguard-ai.onrender.com/health) |
+| AI service readiness | [https://paveguard-ai.onrender.com/ready](https://paveguard-ai.onrender.com/ready) |
+
+The frontend and AI service are deployed on Render. The AI service runs the trained pothole-detection model with ONNX Runtime on CPU.
 
 ### Key Features
 
@@ -50,7 +60,7 @@ SmartPothole AI is a comprehensive platform for detecting, analyzing, and mappin
 | Backend | FastAPI, Python 3.11+, Ultralytics YOLO |
 | Database | Supabase (PostgreSQL + Auth + Storage + Realtime) |
 | AI/ML | YOLOv11 (Detection + Segmentation), BoT-SORT Tracking |
-| Deployment | Vercel (Frontend), Docker (AI Service) |
+| Deployment | Render (Frontend + AI Service), Supabase |
 | Maps | Leaflet + OpenStreetMap |
 | Charts | Recharts |
 
