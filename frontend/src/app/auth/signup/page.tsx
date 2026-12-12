@@ -43,8 +43,22 @@ export default function SignupPage() {
   const onSubmit = async (data: SignupForm) => {
     setIsLoading(true);
     try {
-      const { error } = await signUp(data.email, data.password, { full_name: data.fullName });
+      const { data: authData, error } = await signUp(data.email, data.password, {
+        full_name: data.fullName,
+      });
       if (error) throw error;
+      if (authData?.session) {
+        // Email confirmation is disabled in this Supabase project, so
+        // signUp already created a valid session. Send the user directly to
+        // the app instead of making them repeat the credentials on /login.
+        toast({
+          title: 'Account created!',
+          description: 'Welcome to SmartPothole.',
+        });
+        router.push('/dashboard');
+        router.refresh();
+        return;
+      }
       toast({
         title: 'Account created!',
         description: 'Please check your email to verify your account.',
