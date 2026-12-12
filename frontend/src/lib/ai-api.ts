@@ -18,11 +18,24 @@ import type {
 // service secret must never be shipped in a client bundle.
 const AI_API_URL = process.env.NEXT_PUBLIC_AI_API_URL || '/api/ai';
 
+export function normalizeAiApiBase(value: string | undefined): string {
+  const fallback = '/api/ai';
+  if (!value || value.length > 200 || /[\\\u0000-\u001f\u007f]/.test(value)) return fallback;
+  if (!value.startsWith('/') || value.startsWith('//')) return fallback;
+  try {
+    const url = new URL(value, 'https://paveguard.invalid');
+    if (url.origin !== 'https://paveguard.invalid') return fallback;
+  } catch {
+    return fallback;
+  }
+  return value.replace(/\/+$/, '') || fallback;
+}
+
 class AIApiClient {
   private baseUrl: string;
 
   constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.baseUrl = normalizeAiApiBase(baseUrl);
   }
 
   private async request<T>(

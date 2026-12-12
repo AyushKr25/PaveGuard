@@ -51,6 +51,9 @@ const nextConfig = {
     },
   },
   images: {
+    // The app renders <img> tags only; disabling the optimizer removes the
+    // Next.js image-optimizer attack surface (SSRF/DoS/RCE advisories).
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',
@@ -80,6 +83,14 @@ const nextConfig = {
           {
             key: 'Content-Security-Policy',
             value: API_CSP,
+          },
+          {
+            key: 'Cache-Control',
+            value: 'no-store',
+          },
+          {
+            key: 'X-Robots-Tag',
+            value: 'noindex, nofollow',
           },
         ],
       },

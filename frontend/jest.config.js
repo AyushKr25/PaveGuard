@@ -17,6 +17,9 @@ module.exports = {
     '<rootDir>/src/**/*.test.(ts|tsx)',
     '<rootDir>/tests/**/*.test.(ts|tsx)',
   ],
+  // The standalone build embeds a copy of package.json; never let Jest's
+  // haste map scan .next or it reports a duplicate module name.
+  modulePathIgnorePatterns: ['<rootDir>/.next/'],
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',
     '!src/**/*.d.ts',

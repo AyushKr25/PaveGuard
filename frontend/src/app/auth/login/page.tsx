@@ -15,7 +15,7 @@ import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { signIn } from '@/lib/supabase';
 
 const loginSchema = z.object({
-  email: z.string().email('Invalid email address'),
+  email: z.email('Invalid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 

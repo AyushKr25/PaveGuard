@@ -4,6 +4,7 @@ import { createServerClient } from '@supabase/ssr';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import type { Database } from '@/types/database';
+import { supabaseCookieOptions } from '@/lib/cookie-options';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey =
@@ -23,6 +24,7 @@ export function createServerSupabaseClient(): SupabaseClient<Database> {
   assertConfigured();
   const cookieStore = cookies();
   return createServerClient<Database>(supabaseUrl!, supabaseAnonKey!, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

@@ -5,6 +5,7 @@ import {
   aiTimeoutMs,
   isAllowedAiRequest,
 } from '@/lib/ai-proxy-policy';
+import { OutboundUrlError, resolveAiServiceUrl } from '@/lib/outbound';
 
 // The proxy injects the AI service secret, so it must never be callable
 // anonymously. Accept either the browser's Supabase session cookie or a
@@ -36,9 +37,6 @@ async function getAuthenticatedUserId(request: NextRequest): Promise<string | nu
 // Note: request bodies are limited by the platform (Vercel ~4.5 MB). Large
 // video uploads should target the AI service URL directly from a trusted
 // environment or use pre-signed storage uploads.
-
-const AI_SERVICE_URL =
-  (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -89,7 +87,17 @@ async function forward(request: NextRequest, path: string[]) {
     return NextResponse.json({ detail: 'Payload too large' }, { status: 413 });
   }
 
-  const target = `${AI_SERVICE_URL}/${path.join('/')}${request.nextUrl.search}`;
+  let target: string;
+  try {
+    const serviceUrl = resolveAiServiceUrl(process.env.AI_SERVICE_URL);
+    target = `${serviceUrl}/${path.join('/')}${request.nextUrl.search}`;
+  } catch (error) {
+    if (error instanceof OutboundUrlError) {
+      console.error('Rejected AI service destination configuration');
+      return NextResponse.json({ detail: 'AI service is not configured safely' }, { status: 502 });
+    }
+    throw error;
+  }
 
   const headers = new Headers();
   request.headers.forEach((value, key) => {
@@ -105,9 +113,11 @@ async function forward(request: NextRequest, path: string[]) {
   if (secret) {
     headers.set('X-AI-Service-Secret', secret);
   }
-  // Never forward the user's Supabase token to the AI service. The verified
-  // user ID is safe only because the AI service also requires our secret.
+  // Never forward the user's Supabase token or session cookies to the AI
+  // service. The verified user ID is safe only because the AI service also
+  // requires our secret.
   headers.delete('authorization');
+  headers.delete('cookie');
   headers.set('X-User-Id', userId);
 
   const method = request.method.toUpperCase();
@@ -130,6 +140,8 @@ async function forward(request: NextRequest, path: string[]) {
       headers,
       body,
       signal: AbortSignal.timeout(aiTimeoutMs(method, path)),
+      // Never follow upstream redirects to internal or metadata destinations.
+      redirect: 'manual',
       // Required by Node's fetch when streaming a request body.
       ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
     } as RequestInit);
@@ -141,6 +153,10 @@ async function forward(request: NextRequest, path: string[]) {
       { detail: 'AI service is unreachable. Start the ai-service or check NEXT_PUBLIC_AI_API_URL / AI_SERVICE_URL.' },
       { status: 502 }
     );
+  }
+
+  if (upstream.status >= 300 && upstream.status < 400) {
+    return NextResponse.json({ detail: 'AI service returned an unsafe redirect' }, { status: 502 });
   }
 
   const responseHeaders = new Headers();

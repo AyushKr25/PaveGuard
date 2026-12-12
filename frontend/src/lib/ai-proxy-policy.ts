@@ -8,7 +8,9 @@
 const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function isAllowedAiRequest(method: string, segments: string[]): boolean {
-  if (segments.length === 0) return false;
+  if (segments.length === 0 || segments.length > 4) return false;
+  // Bounded path length before any regex runs (check 25).
+  if (segments.some((segment) => segment.length > 128)) return false;
   if (segments.some((segment) =>
     !segment ||
     segment === '.' ||

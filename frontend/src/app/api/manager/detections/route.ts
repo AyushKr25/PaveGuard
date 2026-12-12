@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
+import { serverErrorResponse } from '@/lib/api-errors';
 import { detectionListQuerySchema, moderationUpdateSchema, parse } from '@/lib/validation';
 
 // MANAGER-or-ADMIN: read all users' detections and moderate them
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
   }
 
   const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverErrorResponse('list detections for moderation', error);
   return NextResponse.json({ detections: data || [] });
 }
 
@@ -53,6 +54,6 @@ export async function PATCH(request: NextRequest) {
     .select('id, status')
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverErrorResponse('moderate detection', error);
   return NextResponse.json({ detection: data });
 }

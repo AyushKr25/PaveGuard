@@ -4,6 +4,7 @@ import { roleAtLeast, type Role } from '@/lib/roles';
 import { buildContentSecurityPolicy, generateNonce } from '@/lib/csp';
 import { checkRequestOrigin } from '@/lib/request-origin';
 import { apiRateLimitRule, checkRateLimit, clientRateLimitKey } from '@/lib/rate-limit';
+import { supabaseCookieOptions } from '@/lib/cookie-options';
 
 // Deny-by-default page protection. Every matched page requires a verified
 // Supabase session except the explicit public paths below. API routes
@@ -17,6 +18,9 @@ function isPublic(pathname: string): boolean {
 
 function withCsp(response: NextResponse, csp: string): NextResponse {
   response.headers.set('Content-Security-Policy', csp);
+  // Every middleware-produced response is per-user and dynamically rendered;
+  // never let a shared cache store it (cache-poisoning defence, check 30).
+  response.headers.set('Cache-Control', 'no-store');
   return response;
 }
 
@@ -85,6 +89,7 @@ export async function middleware(request: NextRequest) {
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();

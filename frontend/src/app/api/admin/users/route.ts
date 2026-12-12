@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
+import { serverErrorResponse } from '@/lib/api-errors';
 import { adminRoleUpdateSchema, parse } from '@/lib/validation';
 
 // ADMIN-only user directory + role management.
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
     .order('created_at', { ascending: false })
     .limit(200);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverErrorResponse('list users', error);
   return NextResponse.json({ users: data || [] });
 }
 
@@ -54,6 +55,18 @@ export async function PATCH(request: NextRequest) {
     .select('id, email, full_name, role, created_at')
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverErrorResponse('update user role', error);
+
+  // Privilege changes invalidate the target's sessions: a USER who was just
+  // granted MANAGER must re-authenticate, and a demoted account loses any
+  // long-lived refresh tokens it still holds. The admin SDK only signs out a
+  // JWT, so the service-role RPC revokes every session for the user id.
+  const { error: revokeError } = await auth.supabase.rpc('revoke_user_sessions', {
+    target_user_id: userId,
+  });
+  if (revokeError) {
+    console.error('Failed to revoke sessions after role change');
+  }
+
   return NextResponse.json({ user: data });
 }

@@ -13,7 +13,7 @@ export function isStateChangingMethod(method: string): boolean {
 }
 
 export function normalizeOrigin(value: string | null | undefined): string | null {
-  if (!value) return null;
+  if (!value || value.length > 2048) return null;
   try {
     const url = new URL(value);
     return `${url.protocol}//${url.host}`;

@@ -49,6 +49,8 @@ CREATE POLICY "Users can upload to own folder" ON storage.objects
         bucket_id IN ('detection-images', 'detection-videos', 'annotated-results', 'reports')
         AND (storage.foldername(name))[1] = auth.uid()::text
         -- No path traversal, no hidden/extensionless names, no executables.
+        -- Bounded object name length keeps the patterns linear (check 25).
+        AND char_length(name) <= 512
         AND name ~ '^[0-9a-fA-F-]{36}/[A-Za-z0-9._/-]+\.(jpg|jpeg|png|webp|mp4|mov|webm|pdf|json|csv)$'
         AND name !~ '(^|/)\.\.?(/|$)'
         AND position('//' in name) = 0
@@ -64,6 +66,7 @@ CREATE POLICY "Users can update own files" ON storage.objects
     WITH CHECK (
         bucket_id IN ('detection-images', 'detection-videos', 'annotated-results', 'reports')
         AND (storage.foldername(name))[1] = auth.uid()::text
+        AND char_length(name) <= 512
         AND name ~ '^[0-9a-fA-F-]{36}/[A-Za-z0-9._/-]+\.(jpg|jpeg|png|webp|mp4|mov|webm|pdf|json|csv)$'
         AND name !~ '(^|/)\.\.?(/|$)'
         AND position('//' in name) = 0
@@ -108,6 +111,7 @@ CREATE POLICY "Users can manage own avatar" ON storage.objects
     WITH CHECK (
         bucket_id = 'avatars'
         AND (storage.foldername(name))[1] = auth.uid()::text
+        AND char_length(name) <= 512
         AND name ~ '^[0-9a-fA-F-]{36}/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$'
         AND name !~ '(^|/)\.\.?(/|$)'
     );

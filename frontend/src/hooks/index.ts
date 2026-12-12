@@ -376,40 +376,6 @@ export function useCamera(
   return { stream, error, isLoading, startCamera, stopCamera, switchCamera };
 }
 
-// WebSocket Hook
-export function useWebSocket(url: string | null, protocols?: string | string[]) {
-  const [socket, setSocket] = useState<WebSocket | null>(null);
-  const [lastMessage, setLastMessage] = useState<MessageEvent | null>(null);
-  const [readyState, setReadyState] = useState<WebSocket['readyState']>(WebSocket.CLOSED);
-  const [error, setError] = useState<Event | null>(null);
-
-  useEffect(() => {
-    if (!url) return;
-
-    const ws = new WebSocket(url, protocols);
-    setSocket(ws);
-    setReadyState(ws.readyState);
-
-    ws.onopen = () => setReadyState(ws.readyState);
-    ws.onclose = () => setReadyState(ws.readyState);
-    ws.onerror = (e) => setError(e);
-    ws.onmessage = (e) => setLastMessage(e);
-
-    return () => {
-      ws.close();
-      setSocket(null);
-    };
-  }, [url, protocols]);
-
-  const sendMessage = useCallback((message: string | ArrayBuffer | Blob) => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(message);
-    }
-  }, [socket]);
-
-  return { socket, lastMessage, readyState, error, sendMessage };
-}
-
 // File Upload Hook
 export function useFileUpload() {
   const [progress, setProgress] = useState(0);

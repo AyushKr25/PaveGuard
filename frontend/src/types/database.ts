@@ -310,6 +310,7 @@ export type Database = {
       };
       aggregate_track_severity: { Args: { p_detection_id: string }; Returns: Json };
       cleanup_old_jobs: { Args: { p_older_than_days?: number }; Returns: number };
+      revoke_user_sessions: { Args: { target_user_id: string }; Returns: number };
       update_road_scan_stats: { Args: { p_session_id: string }; Returns: undefined };
     };
     Enums: Record<string, never>;

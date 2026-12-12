@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isAuthError, requireRole } from '@/lib/api-auth';
+import { serverErrorResponse } from '@/lib/api-errors';
 
 // ADMIN-only processing-job registry (all users, all statuses).
 export async function GET(request: NextRequest) {
@@ -13,6 +14,6 @@ export async function GET(request: NextRequest) {
     .order('created_at', { ascending: false })
     .limit(50);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverErrorResponse('list processing jobs', error);
   return NextResponse.json({ jobs: data || [] });
 }

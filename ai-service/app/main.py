@@ -140,6 +140,10 @@ app = FastAPI(
     description="AI-powered pothole detection and severity estimation API",
     version="1.0.0",
     lifespan=lifespan,
+    # No public schema/docs surface unless explicitly enabled.
+    docs_url="/docs" if settings.enable_docs else None,
+    redoc_url="/redoc" if settings.enable_docs else None,
+    openapi_url="/openapi.json" if settings.enable_docs else None,
 )
 
 # Rate limiting is registered first so CORS remains the outermost middleware

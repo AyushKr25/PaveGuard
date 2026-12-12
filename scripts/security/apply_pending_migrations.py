@@ -28,6 +28,7 @@ MIGRATIONS = [
     "20261211000001_prevent_profile_role_escalation.sql",
     "20261212000001_storage_hardening.sql",
     "20261212000002_harden_database_functions.sql",
+    "20261212000003_revoke_user_sessions.sql",
 ]
 PROBES = [
     "verify_role_escalation.py",

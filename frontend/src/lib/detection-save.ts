@@ -1,4 +1,5 @@
 import { createDetection, createDetectionMedia, uploadFile, getCurrentUser, getUserPreferences } from './supabase';
+import { sanitizeJson } from '@/lib/safe-object';
 import type { Detection, DetectionSource } from '@/types';
 
 export interface GpsInfo {
@@ -66,12 +67,14 @@ export async function saveDetectionsWithMedia(params: {
       location_accuracy: gps?.accuracy ?? null,
       source,
       status: 'active',
-      metadata: {
+      // Strip dangerous JSON keys (e.g. "__proto__") from caller-supplied
+      // metadata before it reaches the database or any merge code.
+      metadata: sanitizeJson({
         bbox: detection.bbox,
         segmentation: detection.segmentation,
         track_id: detection.track_id ?? null,
         ...extraMetadata,
-      } as unknown as import('@/types/database').Json,
+      }) as unknown as import('@/types/database').Json,
     });
 
     if (error || !record) {
@@ -129,10 +132,24 @@ export async function saveDetectionsWithMedia(params: {
   return { savedCount, mediaCount, warnings };
 }
 
-/** Convert a base64 data URL (canvas or server annotated image) to a Blob. */
+/** Convert an image data URL to a Blob without any network request. */
 export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
-  const response = await fetch(dataUrl);
-  return response.blob();
+  // Do not pass caller-controlled strings to fetch(): an http(s) URL would
+  // become an arbitrary outbound request. Only bounded base64 image data URLs
+  // produced by our canvas/AI response paths are accepted.
+  if (typeof dataUrl !== 'string' || dataUrl.length > 14_000_000) {
+    throw new Error('Invalid or oversized image data URL');
+  }
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!match || match[2].length % 4 !== 0) {
+    throw new Error('Only base64 JPEG, PNG or WebP data URLs are supported');
+  }
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: match[1] });
 }
 
 export type DetectionDefaults = {

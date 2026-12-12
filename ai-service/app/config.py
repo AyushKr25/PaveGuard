@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # Rate limiting
     rate_limit_enabled: bool = Field(default=True, alias="AI_RATE_LIMIT_ENABLED")
 
+    # Interactive API docs are disabled by default in every environment; enable
+    # explicitly only for local development.
+    enable_docs: bool = Field(default=False, alias="AI_ENABLE_DOCS")
+
     # Security
     ai_service_secret: Optional[str] = Field(default=None, alias="AI_SERVICE_SECRET")
     malware_scan_required: bool = Field(default=False, alias="AI_MALWARE_SCAN_REQUIRED")

@@ -1,26 +1,16 @@
-# AI Service Dependencies
-fastapi==0.110.1
-uvicorn[standard]==0.29.0
-pydantic==2.7.1
-pydantic-settings==2.3.3
-python-multipart==0.0.6
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-python-dotenv==1.0.0
-numpy==1.26.4
-opencv-python-headless==4.9.0.80
-Pillow==10.3.0
-ultralytics==8.2.0
-torch==2.3.0
-torchvision==0.18.0
-torchaudio==2.3.0
-onnxruntime==1.18.0
-supervision==0.18.0
-filterpy==1.4.5
-scipy==1.13.0
-scikit-learn==1.4.2
-redis==5.0.1
-httpx==0.27.0
-pytest==8.2.0
-pytest-asyncio==0.23.6
-ruff==0.4.4
+# AI Service Dependencies (Security check 28: pinned, audited, minimal).
+# Unused libraries (python-jose, passlib, Pillow, onnxruntime, supervision,
+# filterpy, scipy, scikit-learn, redis, httpx, torchaudio, ruff) were removed:
+# the service imports none of them, and several had known advisories.
+fastapi==0.141.1
+uvicorn[standard]==0.52.0
+pydantic==2.13.4
+pydantic-settings==2.14.2
+python-multipart==0.0.32
+numpy==2.5.1
+opencv-python-headless==5.1.0.95
+ultralytics==8.4.172
+torch==2.13.0
+torchvision==0.28.0
+PyYAML==6.0.4
+pytest==9.1.1

@@ -43,6 +43,7 @@ describe('storage upload/download isolation', () => {
     expect(STORAGE).toMatch(/\(storage\.foldername\(name\)\)\[1\] = auth\.uid\(\)::text/);
     expect(STORAGE).toMatch(/name !~ '\(\^\|\/\)\\\.\\\.\?\(\/\|\$\)'/);
     expect(STORAGE).toMatch(/position\('\/\/' in name\) = 0/);
+    expect(STORAGE).toMatch(/char_length\(name\) <= 512/);
     expect(STORAGE).toMatch(/\.\(jpg\|jpeg\|png\|webp\|mp4\|mov\|webm\|pdf\|json\|csv\)\$/);
   });
 

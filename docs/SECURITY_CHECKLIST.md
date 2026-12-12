@@ -1,6 +1,6 @@
-# Security Review — Checks 1–20
+# Security Review — Checks 1–30
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 Scope: PaveGuard / SmartPothole (Next.js frontend, FastAPI AI service, hosted Supabase).
 
 Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not exist;
@@ -13,6 +13,8 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 > and that three `SECURITY DEFINER` RPCs return other users' statistics and
 > nearby detections (check 17). The code fixes are ready and regression-tested;
 > only a credential with access to project `dtrujjdvgrfudcwesxam` is missing.
+> The same pending set includes the service-role `revoke_user_sessions` RPC
+> used to invalidate a user's sessions after a role change (check 22).
 > Apply everything with `python scripts/security/apply_pending_migrations.py`
 > after setting `SUPABASE_MGMT_TOKEN` in the process environment.
 
@@ -38,6 +40,16 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 | 18 | Secure randomness and token generation | DONE |
 | 19 | CSRF | DONE |
 | 20 | CORS | DONE |
+| 21 | Outbound URL fetching, SSRF, webhooks, redirects | DONE |
+| 22 | Session creation, cookie attributes, rotation, invalidation | **PENDING** hosted session-revoke RPC; cookies/rotation verified |
+| 23 | OAuth/OIDC/SAML validation | N/A — no external identity providers |
+| 24 | Prototype pollution and object merging | DONE |
+| 25 | ReDoS and regex complexity | DONE |
+| 26 | WebSockets | N/A — no raw WebSocket client or server |
+| 27 | Server-side templates and email generation | N/A — no templating/email pipeline |
+| 28 | Dependency vulnerabilities and scanning | DONE — risk-based gate, dated exceptions |
+| 29 | Mass assignment on create/update endpoints | DONE |
+| 30 | Production config, headers, debug, least privilege, errors | DONE |
 
 ---
 
@@ -393,8 +405,8 @@ Do not consider check 8 closed on production before the probe passes.
 The code fix is ready; the hosted project remains vulnerable until the migration is applied.
 
 ### Migration execution evidence
-All three migrations were executed against real PostgreSQL (PGlite) with Supabase
-`auth`/`storage` stubs. **18/18 checks passed**, including cross-user stats and
+All four migrations were executed against real PostgreSQL (PGlite) with Supabase
+`auth`/`storage` stubs. **21/21 checks passed**, including cross-user stats and
 track aggregation `42501`, own-stat queries still working, USER-scoped nearby
 results, manager visibility, owner-trigger rejection, storage traversal/extension
 rejection, and least-privilege `has_function_privilege` assertions.
@@ -405,7 +417,7 @@ $env:SUPABASE_MGMT_TOKEN = '<token with access to dtrujjdvgrfudcwesxam>'
 python scripts/security/apply_pending_migrations.py
 Remove-Item Env:SUPABASE_MGMT_TOKEN
 ```
-The script applies all three pending migrations (91 statements) fail-fast, never writes the token to disk, and runs the role-escalation and cross-user probes. `--dry-run` previews every statement without a token.
+The script applies all four pending migrations (94 statements) fail-fast, never writes the token to disk, and runs the role-escalation and cross-user probes. `--dry-run` previews every statement without a token.
 
 ---
 
@@ -455,32 +467,178 @@ The script applies all three pending migrations (91 statements) fail-fast, never
 
 ---
 
+## 21. Outbound URL fetching, SSRF, webhooks and redirects — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| No application route needs a user-supplied fetch URL, and there are no webhook receivers or senders. | Audited all `fetch`, `axios`, `requests` and route handlers. The only server-side outbound destination is the deployment-configured `AI_SERVICE_URL`. |
+| A mistaken or compromised AI-service URL could reach cloud metadata, link-local or private services. | `frontend/src/lib/outbound.ts` accepts one HTTP(S) origin, rejects credentials/query/fragment/control characters and inputs over 2,048 characters, blocks metadata/link-local hosts, requires HTTPS in production and requires `AI_ALLOW_PRIVATE_SERVICE_URL=true` before a private production host is used. |
+| The proxy could follow an upstream redirect to an internal destination, or forward credentials. | The AI proxy uses `redirect: 'manual'` and converts any 3xx to `502`. It deletes caller `authorization`, `cookie`, `x-ai-service-secret` and `x-user-id`, then injects only the verified user id and server secret. Paths are allowlisted, at most four segments and 128 characters each. |
+| Browser code could fetch an attacker-controlled AI origin or a `data:` URL. | `normalizeAiApiBase` forces same-origin `/api/ai`; `dataUrlToBlob` decodes base64 locally, accepts only JPEG/PNG/WebP data URLs and never calls `fetch` on user input. Remote images render through `<img>` only and the Next image optimizer is disabled. |
+
+### Evidence
+- `frontend/src/__tests__/security/outbound-ssrf.test.ts` covers metadata, credentials, query/fragment, private-host opt-in, redirect handling, same-origin AI base and data-URL decoding.
+- Live safe-config rejection: production frontend without the private-host opt-in returned `502 {"detail":"AI service is not configured safely"}` for authenticated `/api/ai/health`.
+- Live redirect refusal: a local upstream returned `302 Location: http://169.254.169.254/latest/meta-data`; the proxy returned `502 {"detail":"AI service returned an unsafe redirect"}` and did not follow it.
+- Live normal path with `AI_ALLOW_PRIVATE_SERVICE_URL=true`: proxy health `200`; real dataset JPEG `ml/datasets/pothole/valid/images/0006_*.jpg` inferenced through the proxy `200` with 4 detections.
+- Live cross-origin POST to the proxy `403` (checks 19/20).
+
+---
+
+## 22. Session creation, cookie attributes, rotation and invalidation — PENDING (hosted RPC)
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Supabase clients used default cookie attributes. | `frontend/src/lib/cookie-options.ts` is applied to the browser, server and middleware clients: `Path=/`, `SameSite=Lax`, `Secure` in production. `HttpOnly` is intentionally `false` because the browser Supabase client owns refresh; tokens are never duplicated into `localStorage` (`useAuthStore.partialize` persists only the profile). |
+| Role changes did not reliably revoke the target user's refresh tokens. | The previous `auth.admin.signOut(userId)` call was proven invalid live: the admin SDK expects a JWT and returned `403 invalid JWT ... token contains an invalid number of segments`. Replaced with the service-role-only `revoke_user_sessions(uuid)` RPC, which deletes the target's `auth.refresh_tokens` and `auth.sessions` rows. |
+| Password changes left other sessions alive. | Settings uses `signOut({ scope: 'others' })` after a password change; reset-password uses `signOut({ scope: 'global' })`. |
+| Rotation/lifetime settings needed verification. | `supabase/config.toml`: refresh-token rotation on, 1-hour JWT expiry, 10-second reuse interval; redirect URL pinned to `/auth/callback`. |
+
+### Evidence
+- `frontend/src/__tests__/security/sessions-integrations.test.ts` asserts cookie options on all clients, the HttpOnly rationale, the RPC migration guards and rotation config.
+- Live admin-SDK probe (disposable user, cleaned up): `admin.signOut(userId)` → `403`; `admin.signOut(userJwt)` → OK. This confirmed the defect fixed by the RPC.
+- PGlite execution of all four migrations: authenticated USER cannot call the RPC (`42501`), service role revokes exactly the target (`removed=1`), target sessions/tokens become 0, another user's session remains, and function privileges are service-role-only.
+- **Pending:** apply `20261212000003_revoke_user_sessions.sql` to hosted Supabase with the other migrations. Until then role changes still take effect immediately because every management route re-reads the profile role, but old refresh tokens are not revoked.
+
+---
+
+## 23. OAuth, OIDC and SAML validation — N/A
+
+There is no Google/Microsoft/GitHub OAuth, OIDC or SAML sign-in in the product. Authentication is email/password through Supabase Auth. The only code-exchange route is the PKCE `/auth/callback`, which calls `exchangeCodeForSession` and has no implicit/fragment flow. All external providers are disabled in `supabase/config.toml`, and `additional_redirect_urls` is pinned to the local callback. `sessions-integrations.test.ts` scans source for OAuth/OIDC/SAML calls and asserts the configuration.
+
+No provider metadata, assertion-signature, nonce/state or claim-mapping logic exists to test because the feature is absent.
+
+---
+
+## 24. Prototype pollution and object merging — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| User-supplied JSON could reach spread/merge code with `__proto__`, `constructor` or `prototype` keys. | `frontend/src/lib/safe-object.ts` detects dangerous keys recursively (depth ≤ 8, arrays bounded) and offers `sanitizeJson` to strip them and bound depth/array size. |
+| System-setting values are stored as arbitrary JSON. | `systemSettingSchema` rejects dangerous keys, non-serialisable values and payloads over 10 KB. |
+| AI model metrics and detection metadata are JSON-shaped. | Model creation runs through strict Zod schemas and `sanitizeJson`; detection metadata is sanitised before insertion. |
+
+### Evidence
+- `frontend/src/__tests__/security/hardening.test.ts` parses real JSON containing `__proto__`/`constructor`/`prototype`, verifies detection and stripping, and verifies the system-setting schema rejects them while accepting safe JSON.
+
+---
+
+## 25. ReDoS and regex complexity — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Redirect and origin validation decoded/regexed unbounded input. | `safeRedirectPath` and `normalizeOrigin` reject inputs over 2,048 characters before decoding or URL parsing. |
+| AI proxy regexes ran on arbitrary path segments. | At most four segments, each at most 128 characters; segments containing separators, NUL or dot segments are rejected before the job-id regex runs. |
+| Storage-object regexes had no length bound. | The storage policies require `char_length(name) <= 512` before the name regex in upload, update and avatar policies. |
+| User content regexes could be quadratic. | Audited validation patterns; all are anchored/simple and operate on length-bounded fields. |
+
+### Evidence
+- `hardening.test.ts` exercises 3,000-character redirect/origin inputs and 200-character AI path segments; valid routes still pass.
+- PGlite applies the updated storage migration and still rejects traversal/executable names while accepting owner uploads.
+
+---
+
+## 26. WebSockets — N/A (no raw WebSocket surface)
+
+The application has no raw WebSocket client or server handler. The unused `useWebSocket` hook was removed. The only socket is Supabase Realtime on the dashboard: the channel is scoped with `filter: user_id=eq.${user.id}`, payloads are only used to invalidate React Query caches, and the channel is removed on unmount. Realtime also enforces RLS server-side.
+
+Evidence: `hardening.test.ts` scans source for `new WebSocket`/`new WebSocketServer` and asserts the dashboard filter and `removeChannel` cleanup.
+
+---
+
+## 27. Server-side templates and email generation — N/A
+
+There is no server-side template engine and no email generation or delivery pipeline. No Handlebars/EJS/Pug/Mustache/Nodemailer/MJML dependency exists, no `res.render`, `renderToString` or `dangerouslySetInnerHTML` is used, and user content is rendered as React-escaped data. Supabase Auth sends its own transactional mail; the app does not build email bodies.
+
+Evidence: `hardening.test.ts` scans all source files and the frontend package manifest for template/email engines.
+
+---
+
+## 28. Dependency vulnerabilities and scanning — DONE (risk-based gate)
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Next.js 14.1.3 carried multiple high/critical advisories. | Upgraded to 14.2.35 with matching `eslint-config-next`; `images.unoptimized=true` removes the image-optimizer RCE surface; no rewrites, no server actions and no WebSocket upgrade routes remove the related SSRF/DoS vectors. |
+| Zod 3 was stale. | Upgraded to Zod 4.6.7 and migrated `z.uuid()`/`z.email()`. |
+| The AI service requirements contained unused vulnerable packages. | `ai-service/requirements.txt` is minimal and pinned; `pip-audit` reports 0 vulnerabilities. |
+| A dependency gate could fail the build for known, mitigated advisories. | `scripts/security/dependency_scan.py` plus a dated allowlist (`2027-03-31`) and reasoned mitigations; `gated_failures` must be empty. CI runs it and Dependabot keeps updates visible. |
+
+### Evidence
+- `python scripts/security/dependency_scan.py`: npm audit total 28, **0 ungated HIGH/CRITICAL**, pip-audit total 0, `gated_failures: []`; 15 high/critical advisories are individually allowlisted with reasons.
+- `hardening.test.ts` checks the patched versions, the removed Python packages and that every exception has a reason and a future expiry.
+- Remaining backlog: migrate to Next 15/16 when the React 19 upgrade can be tested; the current gate is risk-based, not "no advisories".
+
+---
+
+## 29. Mass assignment on create/update endpoints — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Client update helpers accepted arbitrary database `Update` objects. | `frontend/src/lib/fields.ts` defines explicit allowlists for profiles, preferences, detections, sessions, road scans, processing jobs and reports; every update helper calls `pickFields`. Sensitive columns (`role`, ids, `user_id`, timestamps) are never assignable. |
+| Create helpers trusted a caller-supplied `user_id`. | Detection, session, road-scan, processing-job, feedback and report creates strip the argument and inject `requireSessionUserId()` from the verified session. |
+| Management APIs could spread the request body into a write. | Admin users/settings/models use strict Zod schemas and write only named fields (`{ role }`, explicit setting value/description/public flag, explicit model columns). `metrics_json` is sanitised. |
+| Privileged role changes could target self or the last admin. | The route rejects self-changes and demoting the last ADMIN, and revokes target sessions through the RPC. |
+
+### Evidence
+- `hardening.test.ts` verifies allowlist picking ignores `role`/`user_id`/ids, create helpers use the session owner, and admin model routes use strict schemas plus `sanitizeJson`.
+- Live: an ADMIN `POST /api/admin/models` with nested `name`, `role: ADMIN` and `user_id: other` returned `400` with no internals.
+
+---
+
+## 30. Production config, headers, debug and least privilege — DONE
+
+### Findings and fixes
+| Finding | Fix |
+|---|---|
+| Database errors could disclose table/constraint details. | `frontend/src/lib/api-errors.ts` logs the real error server-side and returns a generic `500`. All management routes use it; no API route returns `error.message` or a stack. |
+| Interactive API docs exposed schemas in production. | FastAPI `docs_url`, `redoc_url` and `openapi_url` are `None` unless `AI_ENABLE_DOCS=true`; default is false. |
+| API/HTML responses could be cached or indexed. | `next.config.js` sets API CSP, `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`; middleware marks per-user responses `no-store`; HTML carries nonce CSP, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies, and HSTS in production. |
+| The image optimizer, rewrites and server actions expand the server attack surface. | `images.unoptimized=true`; no rewrites; no server actions; `poweredByHeader=false`. |
+| Server privileges could be used before authorization. | `requireRole` verifies the caller and loads the profile before any service-role query; service-role keys stay server-only. |
+
+### Evidence
+- Live probe (15/15): AI `/docs`, `/redoc`, `/openapi.json` → `404`; root CSP has a nonce and no unsafe-inline script; API responses `no-store` + `noindex`; anonymous management API `401`; unknown AI route hidden; authenticated health `200`; real JPEG inference `200`/4 detections; cross-origin POST `403`; invalid admin model payload `400` without internals.
+- `hardening.test.ts` checks docs flags, image optimizer, middleware no-store, API no-store/noindex headers and absence of raw error strings.
+- Build/typecheck and all 178 frontend tests pass.
+
+---
+
 ## Verification summary
 
 ```
-frontend:  npx jest --runInBand       → 13 suites, 140 tests passed
+frontend:  npx jest --runInBand       → 16 suites, 178 tests passed
 frontend:  npm run typecheck          → passed
-frontend:  npm run build              → passed (lint warnings only)
+frontend:  npm run build              → passed (lint warnings only, Next 14.2.35)
 ai-service python -m pytest tests/ -q → 38 passed
-secrets:   python scripts/security/secret_scan.py → 316 files + 11 commits, 0 findings
-live CSP:  GET / 200; 16/16 scripts nonce'd; no unsafe-inline scripts
-live auth: anonymous dashboard 307, anonymous AI 401, authenticated health 200
-live CSRF: cross-origin frame POST 403; same-origin real JPEG frame 200
-live rate: 13 video-job requests → 12×422 then 429
-live CORS: allowed-origin preflight 200/no credentials; evil origin 400
-live AI:   scripts/security/verify_ai_trust.py    → 10/10 PASS (earlier run)
-live roles: USER/MANAGER/ADMIN guard matrix       → 10/10 PASS (earlier run)
-live auth:  callback open-redirect matrix         → 6/6 PASS (earlier run)
-PGlite:    role/status/owner guards               → 7/7 PASS (earlier run)
-PGlite:    all 3 migrations + RPC/storage isolation → 18/18 PASS
-hosted DB: cross-user isolation probe             → 9 PASS / 3 FAIL (RPC migration not applied)
-hosted DB: self-promotion probe                   → FAIL (live vulnerable; migration not applied)
+secrets:   python scripts/security/secret_scan.py → 581 files + 12 commits, 0 findings
+deps:      python scripts/security/dependency_scan.py → npm 28 (0 ungated HIGH/CRITICAL),
+           pip-audit 0, gated_failures []
+PGlite:    4 migrations + RPC/storage/session isolation → 21/21 PASS
+live:      checks 21–30 probe                → 15/15 PASS
+live:      upstream redirect probe           → 502, redirect not followed
+live:      real dataset JPEG through proxy   → 200, 4 detections
+live:      safe AI config rejection           → 502 without private-host opt-in
+live CSP:  GET / 200; nonce present; no unsafe-inline script
+live API:  no-store + noindex; anonymous admin API 401
+live docs: AI /docs, /redoc, /openapi.json   → 404
+hosted DB: cross-user isolation probe        → 9 PASS / 3 FAIL (RPC migration not applied)
+hosted DB: self-promotion probe              → FAIL (live vulnerable; migration not applied)
 ```
 
-## Remaining backlog (not part of this pass)
+## Open items
 
-Checks 21–30 from the broader checklist (error disclosure, audit logging,
-privacy/GPS, retention/deletion, SSRF, dependencies, Docker/deploy config, TLS,
-method validation, camera/location permissions, backup/recovery) are **not yet
-reviewed** and are not claimed as complete here. Checks 4–7 remain N/A because
-the product has no commerce system.
+- **Hosted database (checks 8, 12, 17, 22):** the four pending migrations are ready
+  and PGlite-tested but not applied to `dtrujjdvgrfudcwesxam`. Apply them with
+  `python scripts/security/apply_pending_migrations.py` once a Management API
+  token is available, then rerun `verify_role_escalation.py` and
+  `verify_cross_user.py`. This is the only reason check 22 is still PENDING and
+  checks 8/17 remain LIVE VULNERABLE.
+- **Framework upgrade (check 28):** Next 15/16 and React 19 migration is tracked;
+  the current risk-based gate blocks new ungated HIGH/CRITICAL advisories.
+- Checks 4–7 remain N/A because the product has no commerce system.

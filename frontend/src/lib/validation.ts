@@ -4,8 +4,9 @@
 // unexpected shapes, oversized strings and PostgREST operator syntax from
 // reaching the builder or the database.
 import { z } from 'zod';
+import { hasDangerousKeys } from '@/lib/safe-object';
 
-export const uuidSchema = z.string().uuid();
+export const uuidSchema = z.uuid();
 
 export const roleSchema = z.enum(['USER', 'MANAGER', 'ADMIN']);
 export const moderationStatusSchema = z.enum(['active', 'verified', 'flagged', 'archived']);
@@ -14,6 +15,23 @@ export const adminRoleUpdateSchema = z
   .object({
     userId: uuidSchema,
     role: roleSchema,
+  })
+  .strict();
+
+export const modelCreateSchema = z
+  .object({
+    name: z.string().min(1).max(120),
+    version: z.string().min(1).max(60),
+    task: z.enum(['detect', 'segment', 'classify', 'pose']).default('detect'),
+    weights_path: z.string().max(500).nullable().optional(),
+    metrics_json: z.any().optional(),
+  })
+  .strict();
+
+export const modelActivationSchema = z
+  .object({
+    id: uuidSchema,
+    is_active: z.boolean(),
   })
   .strict();
 
@@ -28,12 +46,17 @@ const settingValueSchema = z.any().refine(
   (value) => {
     try {
       const serialized = JSON.stringify(value);
-      return serialized !== undefined && serialized.length <= 10_000;
+      return (
+        serialized !== undefined &&
+        serialized.length <= 10_000 &&
+        // Block prototype-pollution keys inside arbitrary JSON values.
+        !hasDangerousKeys(value)
+      );
     } catch {
       return false;
     }
   },
-  { message: 'value must be JSON-serialisable and at most 10KB' },
+  { message: 'value must be JSON-serialisable, at most 10KB and free of dangerous keys' },
 );
 
 export const systemSettingSchema = z

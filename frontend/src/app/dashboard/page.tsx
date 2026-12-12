@@ -152,15 +152,25 @@ export default function DashboardPage() {
     refetchOnWindowFocus: true,
   });
 
-  // Instant refresh when new/changed detections arrive via Supabase Realtime
+  // Instant refresh when new/changed detections arrive via Supabase Realtime.
+  // The channel is scoped to this user's rows so cross-user change events are
+  // never delivered; the browser's Supabase client refreshes the realtime
+  // access token automatically, so long-lived sockets expire with the session.
   React.useEffect(() => {
     if (!user?.id) return;
     const supabase = createBrowserSupabaseClient();
     const channel = supabase
-      .channel('dashboard-detections-realtime')
+      .channel(`dashboard-detections-realtime:${user.id}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'detections' },
+        {
+          event: '*',
+          schema: 'public',
+          table: 'detections',
+          // Supabase Realtime's per-row filter keeps cross-user change events
+          // off this channel; payloads are only used to trigger a refetch.
+          filter: `user_id=eq.${user.id}`,
+        },
         () => {
           queryClient.invalidateQueries({ queryKey: ['dashboard-detections'] });
           queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });

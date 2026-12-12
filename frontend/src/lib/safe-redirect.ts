@@ -10,6 +10,9 @@ export function safeRedirectPath(
   fallback = '/dashboard'
 ): string {
   if (!value) return fallback;
+  // Bound the input before decoding so oversized inputs cannot be used for
+  // decode/regex work (check 25).
+  if (value.length > 2048) return fallback;
 
   // Percent-decode first so encoded backslashes/slashes cannot slip through.
   let decoded = value;
@@ -18,6 +21,7 @@ export function safeRedirectPath(
   } catch {
     return fallback;
   }
+  if (decoded.length > 2048) return fallback;
 
   if (
     !decoded.startsWith('/') ||

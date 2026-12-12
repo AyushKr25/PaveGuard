@@ -2,6 +2,17 @@ import { createBrowserClient } from '@supabase/ssr';
 import { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database';
 import type { SeverityLevel, DetectionType, DetectionSource, DetectionStatus } from '@/types';
+import { supabaseCookieOptions } from '@/lib/cookie-options';
+import {
+  DETECTION_UPDATE_FIELDS,
+  PREFERENCE_UPDATE_FIELDS,
+  PROFILE_UPDATE_FIELDS,
+  PROCESSING_JOB_UPDATE_FIELDS,
+  REPORT_UPDATE_FIELDS,
+  ROAD_SCAN_UPDATE_FIELDS,
+  SESSION_UPDATE_FIELDS,
+  pickFields,
+} from '@/lib/fields';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey =
@@ -14,6 +25,11 @@ export function getSupabaseUrl(): string {
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(supabaseUrl && supabaseAnonKey);
+}
+
+async function requireSessionUserId(): Promise<string | null> {
+  const user = await getCurrentUser();
+  return user?.id ?? null;
 }
 
 function assertConfigured() {
@@ -30,7 +46,9 @@ let browserClient: SupabaseClient<Database> | null = null;
 export function createBrowserSupabaseClient(): SupabaseClient<Database> {
   assertConfigured();
   if (browserClient) return browserClient;
-  browserClient = createBrowserClient<Database>(supabaseUrl!, supabaseAnonKey!);
+  browserClient = createBrowserClient<Database>(supabaseUrl!, supabaseAnonKey!, {
+    cookieOptions: supabaseCookieOptions(),
+  });
   return browserClient;
 }
 
@@ -121,9 +139,11 @@ export async function getUserProfile(userId: string) {
 
 export async function updateUserProfile(userId: string, updates: Partial<Database['public']['Tables']['profiles']['Update']>) {
   const supabase = createBrowserSupabaseClient();
+  // Role/id/timestamps are never assignable through this helper; role changes
+  // go through the audited admin API and session revocation.
   return supabase
     .from('profiles')
-    .update(updates)
+    .update(pickFields(updates, PROFILE_UPDATE_FIELDS))
     .eq('id', userId);
 }
 
@@ -141,7 +161,10 @@ export async function updateUserPreferences(userId: string, updates: Partial<Dat
   const supabase = createBrowserSupabaseClient();
   return supabase
     .from('user_preferences')
-    .upsert({ user_id: userId, ...updates } as Database['public']['Tables']['user_preferences']['Insert']);
+    .upsert({
+      user_id: userId,
+      ...pickFields(updates, PREFERENCE_UPDATE_FIELDS),
+    } as Database['public']['Tables']['user_preferences']['Insert']);
 }
 
 // Detection helpers
@@ -222,12 +245,20 @@ export async function getDetectionById(id: string) {
 
 export async function createDetection(detection: Database['public']['Tables']['detections']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('detections').insert(detection).select().single();
+  // Ownership comes from the verified session, never from the caller's payload.
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = detection;
+  return supabase
+    .from('detections')
+    .insert({ ...rest, user_id: ownerId })
+    .select()
+    .single();
 }
 
 export async function updateDetection(id: string, updates: Database['public']['Tables']['detections']['Update']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('detections').update(updates).eq('id', id);
+  return supabase.from('detections').update(pickFields(updates, DETECTION_UPDATE_FIELDS)).eq('id', id);
 }
 
 export async function createDetectionMedia(media: Database['public']['Tables']['detection_media']['Insert']) {
@@ -253,12 +284,19 @@ export async function deleteDetection(id: string) {
 // Session helpers
 export async function createSession(session: Database['public']['Tables']['detection_sessions']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('detection_sessions').insert(session).select().single();
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = session;
+  return supabase
+    .from('detection_sessions')
+    .insert({ ...rest, user_id: ownerId } as Database['public']['Tables']['detection_sessions']['Insert'])
+    .select()
+    .single();
 }
 
 export async function updateSession(id: string, updates: Database['public']['Tables']['detection_sessions']['Update']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('detection_sessions').update(updates).eq('id', id);
+  return supabase.from('detection_sessions').update(pickFields(updates, SESSION_UPDATE_FIELDS)).eq('id', id);
 }
 
 export async function getUserSessions(userId: string) {
@@ -273,12 +311,19 @@ export async function getUserSessions(userId: string) {
 // Road scan helpers
 export async function createRoadScan(session: Database['public']['Tables']['road_scan_sessions']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('road_scan_sessions').insert(session).select().single();
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = session;
+  return supabase
+    .from('road_scan_sessions')
+    .insert({ ...rest, user_id: ownerId } as Database['public']['Tables']['road_scan_sessions']['Insert'])
+    .select()
+    .single();
 }
 
 export async function updateRoadScan(id: string, updates: Database['public']['Tables']['road_scan_sessions']['Update']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('road_scan_sessions').update(updates).eq('id', id);
+  return supabase.from('road_scan_sessions').update(pickFields(updates, ROAD_SCAN_UPDATE_FIELDS)).eq('id', id);
 }
 
 export async function addLocationPoint(point: Database['public']['Tables']['locations']['Insert']) {
@@ -306,12 +351,19 @@ export async function getRoadScanWithLocations(sessionId: string) {
 // Processing job helpers
 export async function createProcessingJob(job: Database['public']['Tables']['processing_jobs']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('processing_jobs').insert(job).select().single();
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = job;
+  return supabase
+    .from('processing_jobs')
+    .insert({ ...rest, user_id: ownerId } as Database['public']['Tables']['processing_jobs']['Insert'])
+    .select()
+    .single();
 }
 
 export async function updateProcessingJob(id: string, updates: Database['public']['Tables']['processing_jobs']['Update']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('processing_jobs').update(updates).eq('id', id);
+  return supabase.from('processing_jobs').update(pickFields(updates, PROCESSING_JOB_UPDATE_FIELDS)).eq('id', id);
 }
 
 export async function getProcessingJob(id: string) {
@@ -331,7 +383,14 @@ export async function getUserProcessingJobs(userId: string) {
 // Feedback helpers
 export async function submitFeedback(feedback: Database['public']['Tables']['feedback']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('feedback').insert(feedback).select().single();
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = feedback;
+  return supabase
+    .from('feedback')
+    .insert({ ...rest, user_id: ownerId } as Database['public']['Tables']['feedback']['Insert'])
+    .select()
+    .single();
 }
 
 export async function getDetectionFeedback(detectionId: string) {
@@ -345,12 +404,19 @@ export async function getDetectionFeedback(detectionId: string) {
 // Report helpers
 export async function createReport(report: Database['public']['Tables']['reports']['Insert']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('reports').insert(report).select().single();
+  const ownerId = await requireSessionUserId();
+  if (!ownerId) return { data: null, error: new Error('Not authenticated') };
+  const { user_id: _ignored, ...rest } = report;
+  return supabase
+    .from('reports')
+    .insert({ ...rest, user_id: ownerId } as Database['public']['Tables']['reports']['Insert'])
+    .select()
+    .single();
 }
 
 export async function updateReport(id: string, updates: Database['public']['Tables']['reports']['Update']) {
   const supabase = createBrowserSupabaseClient();
-  return supabase.from('reports').update(updates).eq('id', id);
+  return supabase.from('reports').update(pickFields(updates, REPORT_UPDATE_FIELDS)).eq('id', id);
 }
 
 export async function getUserReports(userId: string) {
