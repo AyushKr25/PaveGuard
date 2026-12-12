@@ -4,7 +4,7 @@
 # libraries (python-jose, passlib, Pillow, supervision, filterpy, scipy,
 # scikit-learn, redis, httpx, torchaudio, ruff) were removed.
 fastapi==0.141.1
-uvicorn[standard]==0.52.0
+uvicorn[standard]==0.56.0
 pydantic==2.13.4
 pydantic-settings==2.14.2
 python-multipart==0.0.32
