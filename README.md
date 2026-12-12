@@ -133,9 +133,9 @@ monitoring, scaling, and rollback reference sections.
 
 Key points:
 
-1. Publish `ai-service/models/best.pt` as a GitHub Release asset (the file is
-   gitignored) and set `AI_MODEL_URL` on the AI service. The container
-   downloads it on first boot.
+1. Publish `ai-service/models/best.onnx` as a GitHub Release asset (weights
+   are gitignored) and set `AI_MODEL_URL` plus `AI_MODEL_PROVIDER=onnx` on the
+   AI service. The container downloads it on first boot.
 2. Deploy the AI service from `ai-service/Dockerfile`.
 3. Deploy the frontend from `frontend/Dockerfile` (Railway, full upload
    support) or import the repo into Vercel (4.5 MB request-body limit).

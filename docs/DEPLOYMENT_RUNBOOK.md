@@ -10,7 +10,7 @@ Supabase database is already migrated; deployment is the remaining work.
 | Frontend (Next.js 14) | Railway or Render (full uploads), or Vercel | Railway/Render support 10 MB images and large videos. Vercel's default function body limit is 4.5 MB. |
 | AI service (FastAPI + YOLO) | Railway or Render (Docker) | CPU inference is supported. Model weights are downloaded at first boot. |
 | Database, Auth, Storage | Supabase (hosted) | Project `dtrujjdvgrfudcwesxam`; all migrations are applied. |
-| Model weights | GitHub Release asset or object storage | `best.pt` is gitignored; never commit it. |
+| Model weights | GitHub Release asset or object storage | `best.onnx` is gitignored; never commit it. Production inference uses ONNX Runtime on CPU. |
 
 Before you start:
 
@@ -26,18 +26,20 @@ Before you start:
 
 ## 1. Publish the model weights
 
-The repository intentionally excludes `ai-service/models/best.pt` (about
-40 MB). The production container downloads it from `AI_MODEL_URL` on first
-boot.
+The repository intentionally excludes model weights. Production uses the
+ONNX export of the trained detection model (`best.onnx`, about 80 MB). The
+container downloads it from `AI_MODEL_URL` on first boot and runs ONNX
+Runtime, so the small CPU image does not need PyTorch.
 
-1. On GitHub, open **Releases -> Draft a new release**.
-2. Tag it `model-v1.0.0`.
-3. Attach `ai-service/models/best.pt`.
+1. Export the current local model to ONNX if needed:
+   `model.export(format="onnx", imgsz=640, opset=12, simplify=True, dynamic=False, device="cpu")`
+2. On GitHub, open **Releases -> Draft a new release**.
+3. Tag it `model-v1.0.0` and attach `ai-service/models/best.onnx`.
 4. Publish the release.
 5. Verify the URL is publicly downloadable:
 
 ```bash
-curl -I -L https://github.com/AyushKr25/PaveGuard/releases/download/model-v1.0.0/best.pt
+curl -I -L https://github.com/AyushKr25/PaveGuard/releases/download/model-v1.0.0/best.onnx
 ```
 
 The final response must be `200`, not `404` or a login page. If the repo is
@@ -59,8 +61,9 @@ them into this repository.
 
 | Variable | Value |
 | --- | --- |
-| `AI_MODEL_URL` | `https://github.com/AyushKr25/PaveGuard/releases/download/model-v1.0.0/best.pt` |
-| `AI_MODEL_PATH` | `/app/models/best.pt` |
+| `AI_MODEL_URL` | `https://github.com/AyushKr25/PaveGuard/releases/download/model-v1.0.0/best.onnx` |
+| `AI_MODEL_PATH` | `/app/models/best.onnx` |
+| `AI_MODEL_PROVIDER` | `onnx` |
 | `AI_MODEL_TYPE` | `detect` |
 | `AI_MODEL_TASK` | `detect` |
 | `AI_MODEL_VERSION` | `v1.0.0` |
@@ -82,13 +85,14 @@ them into this repository.
 
 5. In **Settings -> Networking**, generate a public domain. Set the target
    port to `8000`.
-6. Set the healthcheck path to `/health` and give the service at least 2 GB
-   of memory (YOLO + PyTorch is memory-hungry).
+6. Set the healthcheck path to `/health`. The ONNX CPU backend fits a 512 MB
+   free-tier instance for image inference (about 163 MB measured after
+   inference); use at least 1 GB for sustained video workloads.
 7. Deploy. The first boot logs should look like:
 
 ```text
-[entrypoint] Model weights missing; downloading to /app/models/best.pt
-Model loaded: ...
+[entrypoint] Model weights missing; downloading to /app/models/best.onnx
+Model loaded: name='YOLO-ONNX' ...
 Uvicorn running on http://0.0.0.0:8000
 ```
 
@@ -190,12 +194,14 @@ Render as well instead of Vercel. No Railway account is required.
    - **Runtime**: Docker
    - **Dockerfile Path**: `Dockerfile`
    - **Health Check Path**: `/health`
-   - **Instance Type**: at least **2 GB RAM** (paid). The free 512 MB
-     instance will likely run out of memory loading YOLO/PyTorch.
+   - **Instance Type**: the 512 MB free instance works for the ONNX CPU
+     backend (about 163 MB measured after image inference). Use a paid
+     instance for sustained video workloads.
 3. Add the same AI variables from step 2, with these differences:
    - Do **not** set `AI_PORT`. Render injects `PORT` (10000 by default) and
      the app now honors it automatically.
-   - `AI_MODEL_URL` still points at the public model asset.
+   - `AI_MODEL_URL` still points at the public ONNX asset and
+     `AI_MODEL_PROVIDER` must be `onnx`.
    - `AI_SERVICE_SECRET` must match the frontend value.
    - `AI_CORS_ORIGINS` is the Vercel production origin as a JSON array.
 4. Deploy and wait for the model download. Verify:
@@ -204,9 +210,9 @@ Render as well instead of Vercel. No Railway account is required.
 curl https://<service>.onrender.com/health
 ```
 
-5. Render's free tier spins down after inactivity. A cold start re-downloads
-   the 40 MB model and reloads PyTorch, so use a paid always-on instance for
-   a production deployment.
+5. Render's free tier spins down after inactivity. A cold start downloads the
+   ONNX model again and reloads it. Use a paid always-on instance for a
+   production deployment.
 
 ### Frontend on Vercel
 
