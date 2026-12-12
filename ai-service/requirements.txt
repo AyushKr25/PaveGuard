@@ -7,7 +7,7 @@ fastapi==0.141.1
 uvicorn[standard]==0.52.0
 pydantic==2.13.4
 pydantic-settings==2.14.2
-python-multipart==0.0.32
+python-multipart==0.0.34
 numpy==2.5.1
 opencv-python-headless==5.1.0.95
 ultralytics==8.4.172
