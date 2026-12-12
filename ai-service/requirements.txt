@@ -1,7 +1,8 @@
 # AI Service Dependencies (Security check 28: pinned, audited, minimal).
-# Unused libraries (python-jose, passlib, Pillow, onnxruntime, supervision,
-# filterpy, scipy, scikit-learn, redis, httpx, torchaudio, ruff) were removed:
-# the service imports none of them, and several had known advisories.
+# Local development uses the Ultralytics/PyTorch backend. Production Docker
+# installs requirements-production.txt with ONNX Runtime instead; unused
+# libraries (python-jose, passlib, Pillow, supervision, filterpy, scipy,
+# scikit-learn, redis, httpx, torchaudio, ruff) were removed.
 fastapi==0.141.1
 uvicorn[standard]==0.52.0
 pydantic==2.13.4

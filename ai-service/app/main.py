@@ -64,9 +64,19 @@ async def lifespan(app: FastAPI):
     # Initialize job manager
     job_manager = JobManager()
     
-    # Initialize inference engine
+    # Initialize inference engine. The ONNX backend avoids importing PyTorch
+    # and is intended for memory-constrained CPU production hosts.
     try:
-        inference_engine = InferenceEngine(
+        engine_class = InferenceEngine
+        provider = settings.model_provider.strip().lower()
+        if provider == "onnx" or Path(settings.model_path).suffix.lower() == ".onnx":
+            from app.inference.onnx_engine import OnnxInferenceEngine
+
+            engine_class = OnnxInferenceEngine
+        elif provider != "ultralytics":
+            raise ValueError(f"Unsupported AI model provider: {settings.model_provider}")
+
+        inference_engine = engine_class(
             model_path=settings.model_path,
             model_type=settings.model_type,
             device=settings.device,

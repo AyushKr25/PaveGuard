@@ -1,6 +1,7 @@
+from __future__ import annotations
+
 import cv2
 import numpy as np
-import torch
 import time
 import logging
 from pathlib import Path
@@ -46,7 +47,12 @@ class InferenceEngine:
         self._load_model()
     
     def _resolve_device(self, device: str) -> torch.device:
-        """Resolve device string to torch.device"""
+        """Resolve device string to torch.device, importing PyTorch only for
+        the Ultralytics backend. The ONNX production backend does not install
+        or import PyTorch.
+        """
+        import torch
+
         if device == "auto":
             if torch.cuda.is_available():
                 return torch.device("cuda:0")

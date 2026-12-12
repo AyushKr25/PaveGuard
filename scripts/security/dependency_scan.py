@@ -18,7 +18,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST_PATH = ROOT / "scripts" / "security" / "dependency_allowlist.json"
-REQUIREMENTS = ROOT / "ai-service" / "requirements.txt"
+REQUIREMENTS = [
+    ROOT / "ai-service" / "requirements.txt",
+    # The production image installs this subset instead of PyTorch/Ultralytics.
+    ROOT / "ai-service" / "requirements-production.txt",
+]
 GATE_SEVERITIES = {"high", "critical"}
 
 
@@ -69,39 +73,45 @@ def npm_findings() -> tuple[int, list[dict]]:
 
 
 def pip_findings() -> tuple[int, list[dict]]:
-    if not REQUIREMENTS.exists():
-        return 0, []
-    output = run(
-        [
-            sys.executable,
-            "-m",
-            "pip_audit",
-            "-r",
-            str(REQUIREMENTS),
-            "--format",
-            "json",
-            "--no-deps",
-        ]
-    )
-    if not output:
-        return -1, []
-    try:
-        data = json.loads(output)
-    except json.JSONDecodeError:
-        return -1, []
     findings: list[dict] = []
-    for dependency in data.get("dependencies", []):
-        for vuln in dependency.get("vulns", []):
-            findings.append(
-                {
-                    "ecosystem": "pip",
-                    "package": dependency.get("name", ""),
-                    "id": vuln.get("id", ""),
-                    "title": vuln.get("description", "")[:120],
-                    "severity": "high",
-                }
-            )
-    total = sum(len(d.get("vulns", [])) for d in data.get("dependencies", []))
+    total = 0
+    audited = False
+    for requirements in REQUIREMENTS:
+        if not requirements.exists():
+            continue
+        output = run(
+            [
+                sys.executable,
+                "-m",
+                "pip_audit",
+                "-r",
+                str(requirements),
+                "--format",
+                "json",
+                "--no-deps",
+            ]
+        )
+        if not output:
+            return -1, []
+        audited = True
+        try:
+            data = json.loads(output)
+        except json.JSONDecodeError:
+            return -1, []
+        for dependency in data.get("dependencies", []):
+            total += len(dependency.get("vulns", []))
+            for vuln in dependency.get("vulns", []):
+                findings.append(
+                    {
+                        "ecosystem": "pip",
+                        "package": dependency.get("name", ""),
+                        "id": vuln.get("id", ""),
+                        "title": vuln.get("description", "")[:120],
+                        "severity": "high",
+                    }
+                )
+    if not audited:
+        return 0, []
     return total, findings
 
 

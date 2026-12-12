@@ -16,14 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-# Production runs on CPU. Install PyTorch's CPU-only wheels first so pip does
-# not pull the much larger CUDA dependency set from PyPI; the subsequent
-# requirements install reuses these pinned versions.
-RUN pip install --no-cache-dir --user \
-        --index-url https://download.pytorch.org/whl/cpu \
-        torch==2.13.0 torchvision==0.28.0 \
-    && pip install --no-cache-dir --user -r requirements.txt
+COPY requirements-production.txt .
+# The production image uses ONNX Runtime on CPU. PyTorch and Ultralytics stay
+# in requirements.txt for local development but are deliberately absent here.
+RUN pip install --no-cache-dir --user -r requirements-production.txt
 
 # Production stage
 FROM python:3.12-slim-bookworm AS production
@@ -64,6 +60,13 @@ USER appuser
 ENV PATH=/home/appuser/.local/bin:$PATH
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
+# Keep ONNX Runtime, OpenBLAS, and glibc from spawning memory-hungry thread
+# pools on small CPU instances.
+ENV OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2
 
 # First boot may download the model weights. Honour AI_PORT or the platform's
 # PORT (Render uses PORT=10000 by default).
