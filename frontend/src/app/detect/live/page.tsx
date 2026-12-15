@@ -65,7 +65,9 @@ export default function LiveDetectionPage() {
   const [isRunning, setIsRunning] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
-  const [stream, setStream] = useState<MediaStream | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const cameraGeneration = useRef(0);
+  const inferencePending = useRef(false);
   const [cameraPermission, setCameraPermission] = useState<'prompt' | 'granted' | 'denied' | 'unavailable'>('prompt');
   const [inferenceMode, setInferenceMode] = useState<'auto' | 'browser' | 'cloud'>('cloud');
   const [inferenceFps, setInferenceFps] = useState(5);
@@ -175,11 +177,13 @@ export default function LiveDetectionPage() {
 
   // Run inference on the current frame
   const runInference = useCallback(async () => {
+    if (inferencePending.current || !streamRef.current) return;
+    const generation = cameraGeneration.current;
     const base64 = captureFrame();
     if (!base64) return;
 
     const startTime = performance.now();
-
+    inferencePending.current = true;
     try {
       const response: AIResponse = await trackFrame({
         image_base64: base64,
@@ -189,8 +193,9 @@ export default function LiveDetectionPage() {
         timestamp: Date.now(),
       });
 
+      if (generation !== cameraGeneration.current) return;
       const latency = performance.now() - startTime;
-      inferenceTimesRef.current.push(startTime);
+      inferenceTimesRef.current.push(performance.now());
 
       sessionStatsRef.current.inferences += 1;
       sessionStatsRef.current.cumulativeDetections += response.detections.length;
@@ -206,6 +211,8 @@ export default function LiveDetectionPage() {
       }));
     } catch (err) {
       console.error('Inference error:', err);
+    } finally {
+      inferencePending.current = false;
     }
   }, [captureFrame]);
 
@@ -405,9 +412,18 @@ export default function LiveDetectionPage() {
     return () => clearInterval(tick);
   }, [saveToDb, isRunning, isPaused, isSaving, persistDetections]);
 
+  const releaseCamera = useCallback(() => {
+    ++cameraGeneration.current;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+  }, []);
+
   // Create a detection session when the camera starts
   const startCamera = useCallback(async () => {
     setError(null);
+    if (streamRef.current) return;
+    const generation = ++cameraGeneration.current;
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -417,14 +433,19 @@ export default function LiveDetectionPage() {
         },
         audio: false,
       });
-      setStream(mediaStream);
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        await videoRef.current.play();
+      if (generation !== cameraGeneration.current || !videoRef.current) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        return;
       }
+      streamRef.current = mediaStream;
+      videoRef.current.srcObject = mediaStream;
+      await videoRef.current.play();
+      if (generation !== cameraGeneration.current) return;
       setCameraPermission('granted');
 
       sessionStatsRef.current = { inferences: 0, cumulativeDetections: 0, startedAt: Date.now() };
+      inferenceTimesRef.current = [];
+      const stats = sessionStatsRef.current;
       savedKeysRef.current = new Set();
       setSavedCount(0);
       setIsRunning(true);
@@ -438,55 +459,51 @@ export default function LiveDetectionPage() {
             session_type: 'live',
             status: 'active',
           });
-          if (!error && data) sessionIdRef.current = data.id;
+          if (!error && data) {
+            if (streamRef.current && sessionStatsRef.current === stats) sessionIdRef.current = data.id;
+            else await updateSession(data.id, { status: 'completed', ended_at: new Date().toISOString() });
+          }
         }
       } catch (e) {
         console.error('Failed to create session record:', e);
       }
     } catch (err) {
+      if (generation !== cameraGeneration.current) return;
+      releaseCamera();
       setCameraPermission('denied');
       setError('Camera access denied. Please allow camera permissions in your browser settings.');
       toast({ title: 'Camera Error', description: 'Could not access camera', variant: 'destructive' });
     }
-  }, [facingMode, toast]);
+  }, [facingMode, releaseCamera, toast]);
 
-  const stopCamera = useCallback(async () => {
+  const stopCamera = useCallback(() => {
+    releaseCamera();
     // Finalize the session record with the real counters
     const statsSnap = sessionStatsRef.current;
     if (sessionIdRef.current) {
-      try {
-        await updateSession(sessionIdRef.current, {
-          status: 'completed',
-          ended_at: new Date().toISOString(),
-          processed_frames: statsSnap.inferences,
-          total_frames: statsSnap.inferences,
-          total_detections: statsSnap.cumulativeDetections,
-          unique_potholes: savedKeysRef.current.size,
-        });
-      } catch (e) {
-        console.error('Failed to finalize session record:', e);
-      }
+      updateSession(sessionIdRef.current, {
+        status: 'completed',
+        ended_at: new Date().toISOString(),
+        processed_frames: statsSnap.inferences,
+        total_frames: statsSnap.inferences,
+        total_detections: statsSnap.cumulativeDetections,
+        unique_potholes: savedKeysRef.current.size,
+      }).catch(e => console.error('Failed to finalize session record:', e));
       sessionIdRef.current = null;
     }
 
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-      setStream(null);
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
     cancelAnimationFrame(animationRef.current);
     detectionsRef.current = [];
     setDetections([]);
     setIsRunning(false);
     setIsPaused(false);
     setStats({ inferences: 0, fps: 0, inferenceLatency: 0, currentDetections: 0, cumulativeDetections: 0, sessionDuration: 0 });
-  }, [stream]);
+  }, [releaseCamera]);
 
   // Stop the session cleanly when leaving the page
   useEffect(() => {
     return () => {
+      releaseCamera();
       if (sessionIdRef.current) {
         updateSession(sessionIdRef.current, {
           status: 'completed',
@@ -498,31 +515,34 @@ export default function LiveDetectionPage() {
         }).catch(() => {});
       }
     };
-  }, []);
+  }, [releaseCamera]);
 
   const switchCamera = useCallback(async () => {
     const newMode = facingMode === 'user' ? 'environment' : 'user';
     setFacingMode(newMode);
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-      setStream(null);
-    }
-    if (videoRef.current) videoRef.current.srcObject = null;
-    await new Promise(r => setTimeout(r, 100));
+    releaseCamera();
+    const generation = cameraGeneration.current;
+    detectionsRef.current = [];
+    setDetections([]);
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: newMode, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
-      setStream(mediaStream);
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        await videoRef.current.play();
+      if (generation !== cameraGeneration.current || !videoRef.current) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        return;
       }
+      streamRef.current = mediaStream;
+      videoRef.current.srcObject = mediaStream;
+      await videoRef.current.play();
+      if (generation !== cameraGeneration.current) return;
     } catch {
+      if (generation !== cameraGeneration.current) return;
+      stopCamera();
       toast({ title: 'Camera Error', description: 'Could not switch camera', variant: 'destructive' });
     }
-  }, [facingMode, stream, toast]);
+  }, [facingMode, releaseCamera, stopCamera, toast]);
 
   // Capture screenshot of video + overlay (not just the transparent overlay)
   const captureScreenshot = useCallback(() => {

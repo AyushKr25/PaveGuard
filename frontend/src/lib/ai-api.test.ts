@@ -1,10 +1,15 @@
-import { validateImageFile, validateVideoFile, base64ToBlob } from './ai-api';
+import { aiApi, waitForJobCompletion, validateImageFile, validateVideoFile, base64ToBlob } from './ai-api';
 
 function makeFile(type: string, size: number, name = 'test-file'): File {
   return new File([new ArrayBuffer(size)], name, { type });
 }
 
 describe('AI API helpers', () => {
+  it('handles an empty accepted list after a file is rejected by the drop zone', () => {
+    expect(validateImageFile(undefined)).toMatchObject({ valid: false, error: expect.stringContaining('10 MB') });
+    expect(validateVideoFile(undefined)).toMatchObject({ valid: false, error: expect.stringContaining('100 MB') });
+  });
+
   describe('validateImageFile', () => {
     it('accepts supported image types', () => {
       expect(validateImageFile(makeFile('image/jpeg', 1000, 'a.jpg')).valid).toBe(true);
@@ -46,7 +51,7 @@ describe('AI API helpers', () => {
     });
 
     it('rejects oversized files', () => {
-      const result = validateVideoFile(makeFile('video/mp4', 501 * 1024 * 1024, 'a.mp4'));
+      const result = validateVideoFile(makeFile('video/mp4', 101 * 1024 * 1024, 'a.mp4'));
       expect(result.valid).toBe(false);
       expect(result.error).toMatch(/too large/i);
     });
@@ -54,6 +59,35 @@ describe('AI API helpers', () => {
     it('rejects traversal and executable-style names', () => {
       expect(validateVideoFile(makeFile('video/mp4', 10, '../a.mp4')).valid).toBe(false);
       expect(validateVideoFile(makeFile('video/mp4', 10, 'a.mp4.exe')).valid).toBe(false);
+    });
+  });
+
+  describe('video polling', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    const sample = { job_id: 'demo', progress: 0, processed_frames: 1, total_frames: 5000, detections: [] };
+
+    it('keeps polling while frames advance even below one percent', async () => {
+      let now = 0;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      let frames = 0;
+      jest.spyOn(aiApi, 'getJobStatus').mockImplementation(async () => {
+        now += 80;
+        frames++;
+        return { ...sample, processed_frames: frames, status: frames === 4 ? 'completed' : 'processing' };
+      });
+      await expect(waitForJobCompletion('demo', undefined, 100, 1)).resolves.toMatchObject({ processed_frames: 4 });
+    });
+
+    it('recovers from a polling interruption and reports cancellation', async () => {
+      jest.spyOn(aiApi, 'getJobStatus').mockRejectedValueOnce(new Error('Offline'))
+        .mockResolvedValueOnce({ ...sample, status: 'cancelled' });
+      await expect(waitForJobCompletion('demo', undefined, 1000, 1)).resolves.toMatchObject({ status: 'cancelled' });
+    });
+
+    it('stops when no more frames are processed', async () => {
+      jest.spyOn(aiApi, 'getJobStatus').mockResolvedValue({ ...sample, status: 'processing' });
+      await expect(waitForJobCompletion('demo', undefined, 5, 2)).rejects.toThrow('stopped making progress');
     });
   });
 

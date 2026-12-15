@@ -219,31 +219,36 @@ export async function checkAIServiceHealthStatus(): Promise<{ online: boolean; m
 
 export async function waitForJobCompletion(
   jobId: string,
-  onProgress?: (progress: number, status: string) => void,
-  maxWaitMs = 300000,
+  onProgress?: (progress: number, status: string, frames: number) => void,
+  maxIdleMs = 300000,
   pollIntervalMs = 2000
 ): Promise<JobStatusResponse> {
-  const startTime = Date.now();
-  
-  while (Date.now() - startTime < maxWaitMs) {
-    const status = await aiApi.getJobStatus(jobId);
-    
-    if (onProgress) {
-      onProgress(status.progress, status.status);
+  // Longer clips can take more than ten minutes on the CPU worker. Only
+  // time out a stalled scan, even if the rounded percentage hasn't changed.
+  let lastActivity = Date.now();
+  let lastFrames = -1;
+  let failures = 0;
+  while (true) {
+    let status: JobStatusResponse;
+    try {
+      status = await aiApi.getJobStatus(jobId);
+      failures = 0;
+    } catch (err) {
+      // Allow two brief interruptions while polling. Never repeat a submission.
+      if (++failures > 2 || Date.now() - lastActivity >= maxIdleMs) throw err;
+      await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+      continue;
     }
-    
-    if (status.status === 'completed') {
-      return status;
+    if (status.processed_frames > lastFrames) {
+      lastFrames = status.processed_frames;
+      lastActivity = Date.now();
     }
-    
-    if (status.status === 'failed' || status.status === 'cancelled') {
-      throw new Error(status.error_message || `Job ${status.status}`);
-    }
-    
+    onProgress?.(status.progress, status.status, status.processed_frames);
+    if (status.status === 'completed' || status.status === 'cancelled') return status;
+    if (status.status === 'failed') throw new Error(status.error_message || 'Video processing failed');
+    if (Date.now() - lastActivity >= maxIdleMs) throw new Error('Video processing stopped making progress.');
     await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
   }
-  
-  throw new Error('Job timed out');
 }
 
 // Image processing helpers
@@ -330,7 +335,8 @@ function validateFilename(file: File, allowedExtensions: string[]): string | nul
   return null;
 }
 
-export function validateImageFile(file: File): { valid: boolean; error?: string } {
+export function validateImageFile(file: File | undefined): { valid: boolean; error?: string } {
+  if (!file) return { valid: false, error: 'Choose a JPEG, PNG or WebP image up to 10 MB.' };
   const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
   const maxSize = 10 * 1024 * 1024; // 10MB
   
@@ -351,7 +357,8 @@ export function validateImageFile(file: File): { valid: boolean; error?: string 
   return { valid: true };
 }
 
-export function validateVideoFile(file: File): { valid: boolean; error?: string } {
+export function validateVideoFile(file: File | undefined): { valid: boolean; error?: string } {
+  if (!file) return { valid: false, error: 'Choose an MP4, WebM or MOV video up to 100 MB.' };
   const allowedTypes = ['video/mp4', 'video/webm', 'video/quicktime'];
   const maxSize = 100 * 1024 * 1024; // 100MB
   

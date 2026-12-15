@@ -25,7 +25,7 @@ import {
   Clock,
   FileVideo,
 } from 'lucide-react';
-import { predictVideo, validateVideoFile, waitForJobCompletion, getJobResultUrl } from '@/lib/ai-api';
+import { aiApi, predictVideo, validateVideoFile, waitForJobCompletion, getJobResultUrl } from '@/lib/ai-api';
 import { createProcessingJob, updateProcessingJob, createSession, updateSession, getCurrentUser } from '@/lib/supabase';
 import { saveDetectionsWithMedia, type GpsInfo } from '@/lib/detection-save';
 import { cn, formatFileSize, formatDuration, getSeverityColor } from '@/lib/utils';
@@ -41,6 +41,9 @@ export default function VideoDetectionPage() {
   const [preview, setPreview] = React.useState<string | null>(null);
   const [job, setJob] = React.useState<JobStatusResponse | null>(null);
   const [isProcessing, setIsProcessing] = React.useState(false);
+  const [activeJob, setActiveJob] = React.useState<string | null>(null);
+  const [cancelling, setCancelling] = React.useState(false);
+  const [frames, setFrames] = React.useState(0);
   const [progress, setProgress] = React.useState(0);
   const [confidenceThreshold, setConfidenceThreshold] = React.useState(0.2);
   const [iouThreshold, setIouThreshold] = React.useState(0.45);
@@ -87,10 +90,23 @@ export default function VideoDetectionPage() {
     setAnnotatedVideoUrl(null);
   };
 
+  const cancelScan = async () => {
+    if (!activeJob || cancelling) return;
+    setCancelling(true);
+    try {
+      await aiApi.cancelJob(activeJob);
+    } catch {
+      setCancelling(false);
+      toast({ title: 'Could not cancel the scan. Try again.', variant: 'destructive' });
+    }
+  };
+
   const handleDetect = async () => {
     if (!file) return;
 
     setIsProcessing(true);
+    setFrames(0);
+    setJob(null);
     setProgress(0);
     setAnnotatedVideoUrl(null);
     setActiveTab('results');
@@ -136,19 +152,30 @@ export default function VideoDetectionPage() {
         return_annotated: returnAnnotated,
       });
 
-      // Poll for completion
+      setActiveJob(job_id);
+      let lastProgress = -1;
       const result = await waitForJobCompletion(
         job_id,
-        (prog, status) => {
+        (prog, status, count) => {
+          setFrames(count);
           setProgress(prog);
-          if (localDbJobId && status === 'processing') {
+          if (localDbJobId && status === 'processing' && prog > lastProgress) {
+            lastProgress = prog;
             updateProcessingJob(localDbJobId, { progress: prog, status: 'processing' }).catch(() => {});
           }
         },
-        600000, // 10 minute timeout
+        600000, // Allow up to ten minutes without a processed frame.
         3000
       );
 
+      if (result.status === 'cancelled') {
+        const now = new Date().toISOString();
+        if (localDbJobId) await updateProcessingJob(localDbJobId, { status: 'cancelled', completed_at: now });
+        if (localDbSessionId) await updateSession(localDbSessionId, { status: 'cancelled', ended_at: now });
+        setActiveTab('upload');
+        toast({ title: 'Video processing cancelled' });
+        return;
+      }
       setJob(result);
 
       // The AI service serves the annotated video at /jobs/<id>/result —
@@ -196,9 +223,12 @@ export default function VideoDetectionPage() {
       if (localDbSessionId) {
         updateSession(localDbSessionId, { status: 'failed', ended_at: new Date().toISOString() }).catch(() => {});
       }
+      setActiveTab('upload');
       const message = error instanceof Error ? error.message : 'Video processing failed';
       toast({ title: 'Processing failed', description: message, variant: 'destructive' });
     } finally {
+      setActiveJob(null);
+      setCancelling(false);
       setIsProcessing(false);
       setTimeout(() => setProgress(0), 500);
     }
@@ -258,7 +288,7 @@ export default function VideoDetectionPage() {
 
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'upload' | 'results')} className="w-full">
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="upload">Upload & Process</TabsTrigger>
+            <TabsTrigger value="upload" disabled={isProcessing}>Upload & Process</TabsTrigger>
             <TabsTrigger value="results">Results</TabsTrigger>
           </TabsList>
 
@@ -421,8 +451,14 @@ export default function VideoDetectionPage() {
                     <p>Processing video frames...</p>
                     <Progress value={progress} className="mt-4" />
                     <p className="text-sm text-muted-foreground mt-2">
-                      {progress}% complete
+                      {progress}% complete · {frames} frames analyzed
                     </p>
+                    <p className="mt-2 text-sm text-muted-foreground">Keep this page open while the scan runs. Processing can take longer than playback.</p>
+                    {activeJob && (
+                      <Button variant="outline" className="mt-4" disabled={cancelling} onClick={cancelScan}>
+                        {cancelling ? 'Cancelling…' : 'Cancel scan'}
+                      </Button>
+                    )}
                   </div>
                 )}
 

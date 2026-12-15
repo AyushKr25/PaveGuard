@@ -155,6 +155,7 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={false}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors duration-200 active:scale-[0.97] ${
                     active
                       ? 'bg-primary/10 font-medium text-primary'
@@ -235,6 +236,7 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={false}
                   onClick={() => setMobileOpen(false)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm transition-colors duration-200 active:scale-[0.97] ${
                     active ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:text-foreground'
