@@ -170,8 +170,8 @@ class OnnxInferenceEngine(InferenceEngine):
         top = (self.image_size - resized_height) // 2
         canvas[top : top + resized_height, left : left + resized_width] = resized
 
-        # OpenCV images are BGR; YOLO exports expect normalized NCHW RGB.
-        blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+        # Convert directly to contiguous NCHW RGB without extra float copies.
+        blob = cv2.dnn.blobFromImage(canvas, scalefactor=1 / 255.0, swapRB=True)
         return blob, scale, left, top
 
     def predict(
@@ -238,6 +238,7 @@ class OnnxInferenceEngine(InferenceEngine):
             confidences.astype(float).tolist(),
             confidence_threshold,
             iou_threshold,
+            top_k=300,
         )
         if indices is None or len(indices) == 0:
             return []

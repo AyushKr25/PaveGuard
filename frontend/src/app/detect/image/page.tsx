@@ -351,7 +351,7 @@ export default function ImageDetectionPage() {
                     <p className="text-lg font-medium">Drag &amp; drop an image here</p>
                     <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
                     <p className="text-xs text-muted-foreground mt-2">
-                      JPEG, PNG, WebP up to 10MB
+                      JPEG, PNG or WebP up to 10 MB and 16 megapixels
                     </p>
                   </div>
                 )}

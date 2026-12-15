@@ -92,6 +92,7 @@ export default function VideoDetectionPage() {
 
     setIsProcessing(true);
     setProgress(0);
+    setAnnotatedVideoUrl(null);
     setActiveTab('results');
     setSaveState('idle');
 
@@ -305,7 +306,7 @@ export default function VideoDetectionPage() {
                       <p className="text-lg font-medium">Drag & drop a video here</p>
                       <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
                       <p className="text-xs text-muted-foreground mt-2">
-                        MP4, WebM, MOV up to 100MB
+                        MP4, WebM or MOV up to 100 MB and 1080p
                       </p>
                     </div>
                   )}

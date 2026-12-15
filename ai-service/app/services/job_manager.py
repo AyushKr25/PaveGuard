@@ -142,6 +142,14 @@ class JobManager:
                             pass
             
             for job_id in to_remove:
+                result = self.result_files.pop(job_id, None)
+                if result:
+                    result_path = Path(result)
+                    result_path.unlink(missing_ok=True)
+                    try:
+                        result_path.parent.rmdir()
+                    except OSError:
+                        pass  # The directory may contain other files.
                 del self.jobs[job_id]
                 job_file = self.storage_dir / f"{job_id}.json"
                 job_file.unlink(missing_ok=True)

@@ -1,8 +1,7 @@
 import numpy as np
 from typing import List, Optional, Dict, Any
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 import time
-import uuid
 
 from app.schemas import Detection, BoundingBox
 
@@ -10,9 +9,10 @@ from app.schemas import Detection, BoundingBox
 class Track:
     """Single track representation"""
     
-    def __init__(self, track_id: str, detection: Detection, timestamp: int):
+    def __init__(self, track_id: str, detection: Detection, timestamp: int, frame_number: int):
         self.track_id = track_id
         self.detections = deque([detection], maxlen=100)
+        self.last_frame = frame_number
         self.first_seen = timestamp
         self.last_seen = timestamp
         self.frame_count = 1
@@ -21,8 +21,9 @@ class Track:
         self.mask_history = deque([detection.segmentation], maxlen=100) if detection.segmentation else deque(maxlen=100)
         self.severity_history = deque([detection.severity], maxlen=100) if detection.severity else deque(maxlen=100)
     
-    def update(self, detection: Detection, timestamp: int):
+    def update(self, detection: Detection, timestamp: int, frame_number: int):
         """Update track with new detection"""
+        self.last_frame = frame_number
         self.detections.append(detection)
         self.last_seen = timestamp
         self.frame_count += 1
@@ -95,7 +96,7 @@ class ObjectTracker:
         matched_detections = set()
         
         for track_id, track in list(self.tracks.items()):
-            if self.frame_count - track.last_seen > self.timeout:
+            if self.frame_count - track.last_frame > self.timeout:
                 # Track expired
                 del self.tracks[track_id]
                 continue
@@ -119,7 +120,7 @@ class ObjectTracker:
             
             if best_match is not None:
                 # Update track
-                track.update(valid_detections[best_match], timestamp)
+                track.update(valid_detections[best_match], timestamp, self.frame_count)
                 valid_detections[best_match].track_id = track_id
                 matched_tracks.add(track_id)
                 matched_detections.add(best_match)
@@ -129,7 +130,7 @@ class ObjectTracker:
             if i not in matched_detections:
                 track_id = f"track_{self.next_track_id}"
                 self.next_track_id += 1
-                self.tracks[track_id] = Track(track_id, det, timestamp)
+                self.tracks[track_id] = Track(track_id, det, timestamp, self.frame_count)
                 det.track_id = track_id
         
         # Filter detections: only return those with confirmed tracks
@@ -170,10 +171,34 @@ class ObjectTracker:
     def get_active_tracks(self) -> Dict[str, Track]:
         """Get all active tracks"""
         return {tid: track for tid, track in self.tracks.items() 
-                if self.frame_count - track.last_seen <= self.timeout}
+                if self.frame_count - track.last_frame <= self.timeout}
     
+    def fresh(self) -> 'ObjectTracker':
+        return ObjectTracker(self.min_detection_frames, self.timeout, self.dedup_distance, self.min_confidence)
+
     def reset(self):
         """Reset tracker"""
         self.tracks.clear()
         self.next_track_id = 0
         self.frame_count = 0
+
+
+class LiveTrackers:
+    """Keep recent live camera history separate for each authenticated user."""
+
+    def __init__(self, template: ObjectTracker, capacity: int = 16, idle_seconds: int = 60):
+        self.template = template
+        self.capacity = capacity
+        self.idle_seconds = idle_seconds
+        self.users = OrderedDict()
+
+    def for_user(self, user_id: str) -> ObjectTracker:
+        now = time.monotonic()
+        while self.users and now - next(iter(self.users.values()))[0] >= self.idle_seconds:
+            self.users.popitem(last=False)
+        last = self.users.pop(user_id, None)
+        tracker = last[1] if last else self.template.fresh()
+        self.users[user_id] = (now, tracker)
+        if len(self.users) > self.capacity:
+            self.users.popitem(last=False)
+        return tracker

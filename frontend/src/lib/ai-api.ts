@@ -54,7 +54,7 @@ class AIApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
-      throw new Error(error.detail || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error(error.detail || error.error || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     return response.json();
@@ -71,7 +71,7 @@ class AIApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
-      throw new Error(error.detail || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error(error.detail || error.error || `HTTP ${response.status}: ${response.statusText}`);
     }
 
     return response.json();
@@ -137,9 +137,7 @@ class AIApiClient {
     if (request.inference_fps != null) {
       formData.append('inference_fps', String(request.inference_fps));
     }
-    if (request.return_annotated) {
-      formData.append('return_annotated', 'true');
-    }
+    formData.append('return_annotated', String(request.return_annotated ?? true));
 
     return this.requestFormData<{ job_id: string }>('/predict/video', formData);
   }

@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     malware_scan_required: bool = Field(default=False, alias="AI_MALWARE_SCAN_REQUIRED")
     clamav_host: Optional[str] = Field(default=None, alias="AI_CLAMAV_HOST")
     clamav_port: int = Field(default=3310, alias="AI_CLAMAV_PORT")
-    max_image_pixels: int = Field(default=50_000_000, alias="AI_MAX_IMAGE_PIXELS")
+    max_image_pixels: int = Field(default=16_777_216, alias="AI_MAX_IMAGE_PIXELS")
     max_video_frames: int = Field(default=36_000, alias="AI_MAX_VIDEO_FRAMES")
     
     # Paths

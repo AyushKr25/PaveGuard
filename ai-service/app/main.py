@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from contextlib import asynccontextmanager
+import cv2
 import uvicorn
 import logging
 import time
@@ -21,7 +22,7 @@ from app.schemas import (
     ErrorResponse
 )
 from app.inference.engine import InferenceEngine
-from app.tracking.tracker import ObjectTracker
+from app.tracking.tracker import LiveTrackers, ObjectTracker
 from app.severity.estimator import SeverityEstimator
 from app.video.processor import VideoProcessor
 from app.services.job_manager import JobManager
@@ -46,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 # Global instances
 inference_engine: Optional[InferenceEngine] = None
-tracker: Optional[ObjectTracker] = None
+live_trackers: Optional[LiveTrackers] = None
 severity_estimator: Optional[SeverityEstimator] = None
 video_processor: Optional[VideoProcessor] = None
 job_manager: Optional[JobManager] = None
@@ -57,10 +58,12 @@ security = HTTPBearer(auto_error=False)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager"""
-    global inference_engine, tracker, severity_estimator, video_processor, job_manager
+    global inference_engine, live_trackers, severity_estimator, video_processor, job_manager
     
     logger.info("Starting SmartPothole AI Service...")
     
+    app.state.start_time = time.time()
+    cv2.setNumThreads(1)
     # Initialize job manager
     job_manager = JobManager()
     
@@ -93,7 +96,7 @@ async def lifespan(app: FastAPI):
         if not settings.enable_demo_mode:
             raise
     
-    # Initialize tracker
+    tracker = None
     if settings.enable_tracking:
         tracker = ObjectTracker(
             min_detection_frames=settings.track_min_detection_frames,
@@ -102,6 +105,8 @@ async def lifespan(app: FastAPI):
             min_confidence=settings.track_min_confidence,
         )
     
+    live_trackers = LiveTrackers(tracker) if tracker else None
+
     # Initialize severity estimator
     severity_estimator = SeverityEstimator(config_path=settings.severity_config_path)
     
@@ -155,6 +160,30 @@ app = FastAPI(
     redoc_url="/redoc" if settings.enable_docs else None,
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
+
+class InferenceCapacity:
+    """Reserve one worker through the entire response, including video background tasks."""
+
+    def __init__(self, app):
+        self.app = app
+        self.slot = asyncio.Lock()
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http' or scope['method'] != 'POST' or scope['path'] not in {
+            '/predict/video', '/predict/image', '/predict/frame', '/track/frame',
+        }:
+            return await self.app(scope, receive, send)
+        if self.slot.locked():
+            busy = JSONResponse(status_code=429, content={
+                'detail': 'A scan is already running. Please try again shortly.',
+            }, headers={'Retry-After': '3'})
+            return await busy(scope, receive, send)
+        async with self.slot:
+            await self.app(scope, receive, send)
+
+
+# Keep health checks, progress polling and cancellation available while scanning.
+app.add_middleware(InferenceCapacity)
 
 # Dependencies are normally checked after FastAPI reads multipart form data.
 # Reject unauthenticated requests before parsing or spooling an upload.
@@ -306,9 +335,11 @@ async def predict_image(
             annotated_image=annotated_base64,
         )
         
-    except ValueError as e:
+    except HTTPException:
+        raise
+    except (ValueError, cv2.error) as e:
         logger.warning(f"Rejected image upload: {e}")
-        raise HTTPException(status_code=400, detail="Invalid image file")
+        raise HTTPException(status_code=400, detail="Invalid image file or image exceeds the 16 megapixel limit")
     except Exception as e:
         logger.error(f"Image prediction failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Image prediction failed")
@@ -322,10 +353,10 @@ async def predict_frame(
     """Single frame detection (for live camera). Accepts JSON:
     { image_base64, timestamp, confidence_threshold?, iou_threshold? }"""
     body = await read_json_body(request, settings.max_upload_size)
-    return await _predict_frame_body(body)
+    return await _predict_frame_body(body, request.headers.get('X-User-Id'))
 
 
-async def _predict_frame_body(body: dict):
+async def _predict_frame_body(body: dict, user_id: Optional[str] = None):
     if not inference_engine:
         raise HTTPException(status_code=503, detail="Model not loaded")
 
@@ -333,6 +364,9 @@ async def _predict_frame_body(body: dict):
     confidence_threshold = validate_threshold(body.get("confidence_threshold"), "confidence_threshold")
     iou_threshold = validate_threshold(body.get("iou_threshold"), "iou_threshold")
     track = bool(body.get("track", False))
+    if track and not user_id:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
+    tracker = live_trackers.for_user(user_id) if track and live_trackers else None
     timestamp = validate_timestamp(body.get("timestamp")) or int(time.time() * 1000)
 
     try:
@@ -394,7 +428,7 @@ async def track_frame(
     /predict/frame — tracking is always applied."""
     body = await read_json_body(request, settings.max_upload_size)
     body["track"] = True
-    return await _predict_frame_body(body)
+    return await _predict_frame_body(body, request.headers.get('X-User-Id'))
 
 
 @app.post("/predict/video", response_model=VideoJobResponse)
@@ -420,9 +454,9 @@ async def predict_video(
     iou_threshold = validate_threshold(iou_threshold, "iou_threshold")
     inference_fps = validate_inference_fps(inference_fps)
 
-    # Create job
+    await job_manager.cleanup_old_jobs(max_age_hours=1)
     job_id = str(uuid.uuid4())
-    job = await job_manager.create_job(
+    await job_manager.create_job(
         job_id=job_id,
         job_type="video",
         input_file=file,
@@ -538,7 +572,6 @@ async def general_exception_handler(request: Request, exc: Exception):
 
 
 if __name__ == "__main__":
-    app.state.start_time = time.time()
     # Render (and some other platforms) inject PORT. An explicit AI_PORT still
     # wins so Docker/Railway deployments can pin 8000. Uvicorn's reloader is a
     # development tool and is disabled unless AI_RELOAD=true.

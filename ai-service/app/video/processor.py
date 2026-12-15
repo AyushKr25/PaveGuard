@@ -1,29 +1,36 @@
-import cv2
-import numpy as np
 import asyncio
-import uuid
-import os
-import tempfile
-import shutil
-from pathlib import Path
-from typing import Optional, List, Dict, Any
 import logging
-from datetime import datetime
+import math
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
 
-from app.inference.engine import InferenceEngine
-from app.tracking.tracker import ObjectTracker
-from app.severity.estimator import SeverityEstimator
-from app.services.job_manager import JobManager
-from app.schemas import Detection, JobStatusResponse
+import cv2
+from fastapi import HTTPException
+
 from app.config import settings
+from app.inference.engine import InferenceEngine
 from app.security import save_upload_to_path, validate_video_metadata
+from app.services.job_manager import JobManager
+from app.severity.estimator import SeverityEstimator
+from app.tracking.tracker import ObjectTracker
 
 logger = logging.getLogger(__name__)
 
+# A decoder holds multiple reference frames alongside the model and encoder.
+MAX_VIDEO_PIXELS = 1920 * 1080
+MAX_RESULTS = 5000
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
 
 class VideoProcessor:
-    """Process videos for pothole detection with tracking"""
-    
+    """Process one video at a time with a tracker local to the job."""
+
     def __init__(
         self,
         inference_engine: InferenceEngine,
@@ -35,7 +42,7 @@ class VideoProcessor:
         self.tracker = tracker
         self.severity_estimator = severity_estimator
         self.job_manager = job_manager
-    
+
     async def process_video(
         self,
         job_id: str,
@@ -45,165 +52,125 @@ class VideoProcessor:
         inference_fps: int,
         return_annotated: bool,
     ):
-        """Process video file asynchronously"""
-        
-        # Save uploaded file to temp location
-        temp_dir = Path(tempfile.gettempdir()) / f"video_{job_id}"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        
+        temp_dir = Path(tempfile.mkdtemp(prefix="video_"))
         input_path = temp_dir / "input.mp4"
-        
+        output_path = temp_dir / "annotated.mp4"
+        cap = writer = None
+        keep_result = False
         try:
-            # Stream to disk with a hard byte limit; never materialise a user
-            # video in memory.
             await save_upload_to_path(file, input_path, settings.max_upload_size)
-            
+            if self.job_manager.jobs[job_id]["status"] == "cancelled":
+                return
             await self.job_manager.update_job(job_id, {
-                "status": "processing",
-                "started_at": datetime.utcnow().isoformat(),
+                "status": "processing", "started_at": _utc_now(),
             })
-            
-            # Open video
-            cap = cv2.VideoCapture(str(input_path))
+            # FFmpeg's default thread count follows host cores, not container
+            # limits. Each additional decoder thread can retain a full frame.
+            cap = cv2.VideoCapture(
+                str(input_path), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1]
+            )
             if not cap.isOpened():
                 raise ValueError("Could not open video file")
-            
-            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            fps = cap.get(cv2.CAP_PROP_FPS) or 30
+            total_frames = max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            if not math.isfinite(fps) or fps <= 0:
+                fps = 30
             width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             validate_video_metadata(
-                total_frames, width, height, settings.max_video_frames, settings.max_image_pixels
+                total_frames, width, height, settings.max_video_frames,
+                min(settings.max_image_pixels, MAX_VIDEO_PIXELS),
             )
-            
-            # Calculate frame skip for desired inference FPS
             frame_skip = max(1, int(fps / inference_fps))
-            
-            # Setup output video writer if annotated requested
-            output_path = None
-            writer = None
             if return_annotated:
-                output_path = temp_dir / "annotated.mp4"
-                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                writer = cv2.VideoWriter(str(output_path), fourcc, fps, (width, height))
-            
-            # Reset tracker
-            if self.tracker:
-                self.tracker.reset()
-            
-            all_detections = []
-            processed_frames = 0
-            frame_idx = 0
-            
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                
-                # Process every Nth frame
-                if frame_idx % frame_skip == 0:
-                    # Run inference
-                    detections = self.inference_engine.predict(
-                        frame,
-                        confidence_threshold=confidence_threshold,
-                        iou_threshold=iou_threshold,
-                    )
-                    
-                    # Apply tracking
-                    if self.tracker:
-                        detections = self.tracker.update(detections, frame_idx)
-                    
-                    # Estimate severity
-                    for det in detections:
-                        if self.severity_estimator:
-                            track_hist = self.tracker.get_track_history(det.track_id) if self.tracker and det.track_id else None
-                            det.severity = self.severity_estimator.estimate(
-                                bbox=det.bbox,
-                                segmentation=det.segmentation,
-                                confidence=det.confidence,
-                                image_width=width,
-                                image_height=height,
-                                track_history=track_hist,
-                            )
-                    
-                    all_detections.extend(detections)
-                    processed_frames += 1
-                    
-                    # Write annotated frame
-                    if writer and detections:
-                        annotated = self.inference_engine.draw_detections(frame, detections)
-                        writer.write(annotated)
-                    elif writer:
-                        writer.write(frame)
-                    
-                    # Update job progress
-                    progress = min(99, int((frame_idx / total_frames) * 100))
-                    await self.job_manager.update_job(job_id, {
-                        "progress": progress,
-                        "processed_frames": processed_frames,
-                        "total_frames": total_frames,
-                    })
-                
+                writer = cv2.VideoWriter(
+                    str(output_path), cv2.VideoWriter_fourcc(*"mp4v"),
+                    fps / frame_skip, (width, height),
+                )
+                if not writer.isOpened():
+                    raise ValueError("Could not initialize video encoder")
+
+            tracker = self.tracker.fresh() if self.tracker else None
+            best = {}
+            processed_frames = frame_idx = 0
+            while cap.grab():
+                if frame_idx >= settings.max_video_frames:
+                    raise HTTPException(status_code=413, detail="Video frame limit exceeded")
                 frame_idx += 1
-                if frame_idx > settings.max_video_frames:
-                    raise ValueError("Video frame limit exceeded")
-                
-                # Yield control periodically
-                if frame_idx % 30 == 0:
-                    await asyncio.sleep(0)
-            
-            # Cleanup
-            cap.release()
+                if (frame_idx - 1) % frame_skip:
+                    if frame_idx % 30 == 0:
+                        await asyncio.sleep(0)
+                    continue
+                if self.job_manager.jobs[job_id]["status"] == "cancelled":
+                    return
+                ok, frame = cap.retrieve()
+                if not ok or frame.shape[:2] != (height, width):
+                    raise ValueError("Invalid or variable frame dimensions")
+                # Keep the event loop free for health checks and job polling.
+                detections = await asyncio.to_thread(
+                    self.inference_engine.predict, frame,
+                    confidence_threshold=confidence_threshold, iou_threshold=iou_threshold,
+                )
+                if self.job_manager.jobs[job_id]["status"] == "cancelled":
+                    return
+                if tracker:
+                    detections = tracker.update(detections, frame_idx - 1)
+                for det in detections:
+                    if self.severity_estimator:
+                        history = tracker.get_track_history(det.track_id) if tracker and det.track_id else None
+                        det.severity = self.severity_estimator.estimate(
+                            bbox=det.bbox, segmentation=det.segmentation, confidence=det.confidence,
+                            image_width=width, image_height=height, track_history=history,
+                        )
+                    # Retain only the strongest observation for each track.
+                    key = det.track_id or (frame_idx, det.id)
+                    if key not in best or det.confidence > best[key].confidence:
+                        best[key] = det
+                    if len(best) > MAX_RESULTS:
+                        raise HTTPException(status_code=413, detail="Too many detections. Use a shorter clip.")
+
+                if writer:
+                    writer.write(self.inference_engine.draw_detections(frame, detections) if detections else frame)
+                del frame
+                processed_frames += 1
+                progress = min(99, int(frame_idx * 100 / total_frames)) if total_frames else 0
+                await self.job_manager.update_job(job_id, {
+                    "progress": progress, "processed_frames": processed_frames, "total_frames": total_frames,
+                })
+
+            if not processed_frames:
+                raise ValueError("No decodable video frames")
+            if self.job_manager.jobs[job_id]["status"] == "cancelled":
+                return
             if writer:
                 writer.release()
-            
-            # Deduplicate detections by track
-            unique_detections = self._deduplicate_detections(all_detections)
-            
-            # Finalize job — keep the annotated video on disk so it can be
-            # downloaded via GET /jobs/{job_id}/result
-            result_url = None
-            if output_path and output_path.exists():
-                result_url = f"/api/jobs/{job_id}/result"
+                writer = None
+                if not output_path.is_file() or not output_path.stat().st_size:
+                    raise ValueError("Video encoding failed")
+            await self.job_manager.update_job(job_id, {
+                "status": "completed", "progress": 100,
+                "processed_frames": processed_frames, "total_frames": frame_idx,
+                "detections": [d.model_dump() for d in best.values()],
+                "completed_at": _utc_now(),
+                "result_url": f"/api/jobs/{job_id}/result" if return_annotated else None,
+            })
+            if return_annotated:
                 self.job_manager.result_files[job_id] = str(output_path)
-
-            await self.job_manager.update_job(job_id, {
-                "status": "completed",
-                "progress": 100,
-                "processed_frames": processed_frames,
-                "total_frames": total_frames,
-                "detections": [d.model_dump() for d in unique_detections],
-                "completed_at": datetime.utcnow().isoformat(),
-                "result_url": result_url,
-            })
-
-            # Cleanup input file and temp dir only when there is no annotated
-            # result to serve
-            if not result_url:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-            
-        except Exception as e:
-            logger.error(f"Video processing failed for job {job_id}: {e}")
-            await self.job_manager.update_job(job_id, {
-                "status": "failed",
-                "error_message": str(e),
-                "completed_at": datetime.utcnow().isoformat(),
-            })
-            shutil.rmtree(temp_dir, ignore_errors=True)
-    
-    def _deduplicate_detections(self, detections: List[Detection]) -> List[Detection]:
-        """Deduplicate detections by track ID, keeping best detection per track"""
-        track_best = {}
-        
-        for det in detections:
-            if not det.track_id:
-                continue
-            
-            if det.track_id not in track_best:
-                track_best[det.track_id] = det
+                keep_result = True
+        except Exception as exc:
+            logger.exception("Video processing failed for job %s", job_id)
+            if self.job_manager.jobs[job_id]["status"] != "cancelled":
+                await self.job_manager.update_job(job_id, {
+                    "status": "failed", "completed_at": _utc_now(),
+                    "error_message": exc.detail if isinstance(exc, HTTPException)
+                    else "Unable to process this video. Try a shorter MP4 clip at 1080p or below.",
+                })
+        finally:
+            if cap is not None:
+                cap.release()
+            if writer is not None:
+                writer.release()
+            if keep_result:
+                input_path.unlink(missing_ok=True)
             else:
-                # Keep detection with highest confidence
-                if det.confidence > track_best[det.track_id].confidence:
-                    track_best[det.track_id] = det
-        
-        return list(track_best.values())
+                shutil.rmtree(temp_dir, ignore_errors=True)
