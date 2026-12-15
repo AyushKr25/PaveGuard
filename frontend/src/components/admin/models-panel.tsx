@@ -39,7 +39,10 @@ export function ModelsPanel() {
     setLoading(false);
   }, [toast]);
 
-  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   const activate = async (id: string, is_active: boolean) => {
     const res = await managementFetch<{ error?: string }>('/api/admin/models', {

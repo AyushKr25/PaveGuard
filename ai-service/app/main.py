@@ -156,7 +156,19 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
 
-# Rate limiting is registered first so CORS remains the outermost middleware
+# Dependencies are normally checked after FastAPI reads multipart form data.
+# Reject unauthenticated requests before parsing or spooling an upload.
+@app.middleware("http")
+async def authenticate_body(request: Request, call_next):
+    if request.method in {"POST", "PUT", "PATCH"}:
+        try:
+            await verify_secret(request)
+        except HTTPException as exc:
+            return await http_exception_handler(request, exc)
+    return await call_next(request)
+
+
+# Keep CORS outside rate limiting and early upload authentication
 # and 429 responses still carry the CORS headers browsers need to read them.
 app.add_middleware(RateLimitMiddleware)
 
@@ -194,7 +206,7 @@ async def verify_secret(request: Request):
     provided = request.headers.get("X-AI-Service-Secret")
     if not provided:
         raise HTTPException(status_code=401, detail="API secret required")
-    if not hmac.compare_digest(provided, settings.ai_service_secret):
+    if not provided.isascii() or not hmac.compare_digest(provided, settings.ai_service_secret):
         raise HTTPException(status_code=401, detail="Invalid API secret")
     return True
 

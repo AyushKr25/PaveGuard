@@ -52,7 +52,8 @@ export default function DetectionsPage() {
   }, [severity, page, toast]);
 
   React.useEffect(() => {
-    load();
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   const handleDelete = async (id: string) => {

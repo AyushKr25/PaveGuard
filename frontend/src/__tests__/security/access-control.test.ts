@@ -10,7 +10,7 @@ import {
   createServerSupabaseClient,
   createServiceSupabaseClient,
 } from '@/lib/supabase-server';
-import { middleware } from '@/middleware';
+import { proxy as middleware } from '@/proxy';
 import { GET as adminStats } from '@/app/api/admin/stats/route';
 import { GET as adminUsers } from '@/app/api/admin/users/route';
 import { GET as adminJobs } from '@/app/api/admin/jobs/route';
@@ -47,7 +47,7 @@ function mockServiceAuth({ user = null, error = null, role = 'USER' }: any = {})
   const eq = jest.fn().mockReturnValue({ single });
   const select = jest.fn().mockReturnValue({ eq });
   const getUser = jest.fn().mockResolvedValue({ data: { user }, error });
-  const client = { auth: { getUser }, from: jest.fn().mockReturnValue({ select }) };
+  const client = { auth: { getUser }, rpc: jest.fn().mockResolvedValue({ data: role, error: null }), from: jest.fn().mockReturnValue({ select }) };
   mockServiceClient.mockReturnValue(client);
   return client;
 }
@@ -69,6 +69,9 @@ const managementRoutes: Array<[string, Handler, string]> = [
   ['manager/sessions', managerSessions as Handler, '/api/manager/sessions'],
 ];
 
+const sessionId = '8123e456-7e89-42d3-a456-426614174000';
+const verifiedBearer = 'Bearer test.' + Buffer.from(JSON.stringify({ session_id: sessionId })).toString('base64url') + '.test';
+
 describe('management API access control', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -86,9 +89,16 @@ describe('management API access control', () => {
     expect(response.status).toBe(401);
   });
 
+  it('denies a signed-out session even if Auth still recognizes the token', async () => {
+    const client = mockServiceAuth({ user: { id: 'user-1' }, role: null });
+    expect((await adminUsers(request('/api/admin/users', verifiedBearer))).status).toBe(403);
+    expect(client.rpc).toHaveBeenCalledWith('management_role', { actor_id: 'user-1', actor_session: sessionId });
+    expect(client.from).not.toHaveBeenCalled();
+  });
+
   test.each(managementRoutes)('%s returns 403 for an authenticated USER', async (_name, handler, path) => {
     mockServiceAuth({ user: { id: 'user-1' }, role: 'USER' });
-    const response = await handler(request(path, 'Bearer valid-user-token'));
+    const response = await handler(request(path, verifiedBearer));
     expect(response.status).toBe(403);
   });
 });
@@ -131,6 +141,9 @@ describe('AI proxy access control', () => {
     const response = await aiProxy(request('/api/ai/health', 'Bearer valid-token', {
       'x-ai-service-secret': 'attacker-supplied',
       'x-user-id': 'victim-user',
+      'cookie': 'session=private',
+      'x-forwarded-for': '203.0.113.1',
+      'x-internal-test': 'private',
     }), {
       params: Promise.resolve({ path: ['health'] }),
     });
@@ -140,6 +153,9 @@ describe('AI proxy access control', () => {
     expect(options.headers.get('X-AI-Service-Secret')).toBe('test-ai-secret');
     expect(options.headers.get('X-User-Id')).toBe('user-1');
     expect(options.headers.get('authorization')).toBeNull();
+    expect(options.headers.get('cookie')).toBeNull();
+    expect(options.headers.get('x-forwarded-for')).toBeNull();
+    expect(options.headers.get('x-internal-test')).toBeNull();
   });
 
   it('returns 404 for AI-service paths outside the allowlist', async () => {
@@ -173,6 +189,7 @@ describe('page middleware deny-by-default', () => {
     const select = jest.fn().mockReturnValue({ eq });
     mockMiddlewareClient.mockReturnValue({
       auth: { getUser: jest.fn().mockResolvedValue({ data: { user } }) },
+      rpc: jest.fn().mockResolvedValue({ data: role, error: null }),
       from: jest.fn().mockReturnValue({ select }),
     });
   }

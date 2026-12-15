@@ -36,37 +36,16 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'You cannot change your own role (lockout protection).' }, { status: 400 });
   }
 
-  // Never demote the last remaining ADMIN.
-  const { data: target } = await auth.supabase
-    .from('profiles').select('role').eq('id', userId).single();
-  if (!target) return NextResponse.json({ error: 'User not found' }, { status: 404 });
-  if (target.role === 'ADMIN' && role !== 'ADMIN') {
-    const { count } = await auth.supabase
-      .from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'ADMIN');
-    if ((count ?? 0) <= 1) {
-      return NextResponse.json({ error: 'Cannot demote the last ADMIN account.' }, { status: 400 });
-    }
-  }
-
-  const { data, error } = await auth.supabase
-    .from('profiles')
-    .update({ role })
-    .eq('id', userId)
-    .select('id, email, full_name, role, created_at')
-    .single();
-
-  if (error) return serverErrorResponse('update user role', error);
-
-  // Privilege changes invalidate the target's sessions: a USER who was just
-  // granted MANAGER must re-authenticate, and a demoted account loses any
-  // long-lived refresh tokens it still holds. The admin SDK only signs out a
-  // JWT, so the service-role RPC revokes every session for the user id.
-  const { error: revokeError } = await auth.supabase.rpc('revoke_user_sessions', {
+  // The database locks both accounts and revokes the target's sessions in
+  // the same transaction. Any failure rolls back the role assignment.
+  const { data, error } = await auth.supabase.rpc('change_user_role', {
+    actor_id: auth.userId,
+    actor_session: auth.sessionId,
     target_user_id: userId,
+    new_role: role,
   });
-  if (revokeError) {
-    console.error('Failed to revoke sessions after role change');
-  }
-
+  if (error?.code === '42501') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (error?.code === 'P0002') return NextResponse.json({ error: 'User not found' }, { status: 404 });
+  if (error) return serverErrorResponse('update user role', error);
   return NextResponse.json({ user: data });
 }

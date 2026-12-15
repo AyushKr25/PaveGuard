@@ -9,6 +9,10 @@ import path from 'path';
 const SRC = path.join(process.cwd(), 'src');
 const ROOT = path.resolve(process.cwd(), '..');
 
+function readMigration(name: string): string {
+  return fs.readFileSync(path.join(ROOT, 'supabase/migrations', name), 'utf8');
+}
+
 function read(rel: string): string {
   return fs.readFileSync(path.join(SRC, rel), 'utf8');
 }
@@ -18,7 +22,7 @@ describe('session cookies and invalidation', () => {
     const options = read('lib/cookie-options.ts');
     expect(options).toContain("sameSite: 'lax'");
     expect(options).toContain("process.env.NODE_ENV === 'production'");
-    for (const file of ['lib/supabase.ts', 'lib/supabase-server.ts', 'middleware.ts']) {
+    for (const file of ['lib/supabase.ts', 'lib/supabase-server.ts', 'proxy.ts']) {
       expect(read(file)).toContain('cookieOptions: supabaseCookieOptions()');
     }
   });
@@ -32,10 +36,14 @@ describe('session cookies and invalidation', () => {
 
   it('revokes every target session after a role change with a service-role RPC', () => {
     const route = read('app/api/admin/users/route.ts');
-    expect(route).toContain("rpc('revoke_user_sessions'");
+    expect(route).toContain("rpc('change_user_role'");
     expect(route).toContain('target_user_id: userId');
     expect(route).not.toContain('auth.admin.signOut(userId)');
-    expect(route).toMatch(/Privilege changes invalidate/i);
+    const change = readMigration('20261215175257_restrict_app_privileges.sql');
+    expect(change).toContain('perform public.revoke_user_sessions(target_user_id)');
+    expect(change).toContain('order by id for update');
+    expect(change).toContain('grant update (full_name, avatar_url) on public.profiles to authenticated');
+    expect(change).toContain('join auth.sessions s on s.user_id = p.id');
 
     const migration = fs.readFileSync(
       path.join(ROOT, 'supabase/migrations/20261212000003_revoke_user_sessions.sql'),

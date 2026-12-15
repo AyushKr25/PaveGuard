@@ -84,7 +84,7 @@ def _identity(request: Request) -> str:
     # the per-IP bucket.
     secret = settings.ai_service_secret
     provided = request.headers.get("x-ai-service-secret")
-    if secret and provided and hmac.compare_digest(provided, secret):
+    if secret and provided and provided.isascii() and hmac.compare_digest(provided, secret):
         user_id = request.headers.get("x-user-id")
         if user_id:
             return f"user:{user_id}"

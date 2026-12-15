@@ -13,7 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import {
   Upload,
-  Image,
+  Image as ImageIcon,
   X,
   CheckCircle,
   Loader2,
@@ -284,6 +284,9 @@ export default function ImageDetectionPage() {
         <div className="mb-8">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-3xl font-bold">Image Detection</h1>
+            {aiStatus === 'checking' && (
+              <Badge variant="secondary" role="status">Connecting to AI… The first request can take a minute.</Badge>
+            )}
             {aiStatus === 'online' && (
               <Badge className="bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400">
                 AI Service online{aiModelName ? ` · ${aiModelName}` : ''}
@@ -323,7 +326,7 @@ export default function ImageDetectionPage() {
                 {file ? (
                   <div className="space-y-4">
                     <div className="flex items-center justify-center gap-4 p-4 bg-muted rounded-lg">
-                      <Image className="w-12 h-12 text-primary" />
+                      <ImageIcon className="w-12 h-12 text-primary" />
                       <div className="text-left">
                         <p className="font-medium truncate max-w-xs">{file.name}</p>
                         <p className="text-sm text-muted-foreground">{formatFileSize(file.size)}</p>
@@ -434,7 +437,7 @@ export default function ImageDetectionPage() {
             <CardContent>
               {file && !result && !isProcessing && (
                 <div className="text-center py-12 text-muted-foreground">
-                  <Image className="w-16 h-16 mx-auto mb-4 opacity-50" />
+                  <ImageIcon className="w-16 h-16 mx-auto mb-4 opacity-50" />
                   <p>Upload an image and click &quot;Detect Potholes&quot; to see results</p>
                 </div>
               )}

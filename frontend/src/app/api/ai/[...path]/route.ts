@@ -5,6 +5,7 @@ import {
   aiTimeoutMs,
   isAllowedAiRequest,
 } from '@/lib/ai-proxy-policy';
+import { checkApiRequest } from '@/lib/api-request';
 import { OutboundUrlError, resolveAiServiceUrl } from '@/lib/outbound';
 
 // The proxy injects the AI service secret, so it must never be callable
@@ -12,7 +13,7 @@ import { OutboundUrlError, resolveAiServiceUrl } from '@/lib/outbound';
 // Bearer token verified with Supabase Auth.
 async function getAuthenticatedUserId(request: NextRequest): Promise<string | null> {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (user) return user.id;
   } catch {
@@ -34,23 +35,6 @@ async function getAuthenticatedUserId(request: NextRequest): Promise<string | nu
 // injected here so it never reaches the browser. The frontend calls
 // /api/ai/<path> which forwards to AI_SERVICE_URL (default http://localhost:8000).
 //
-// Note: request bodies are limited by the platform (Vercel ~4.5 MB). Large
-// video uploads should target the AI service URL directly from a trusted
-// environment or use pre-signed storage uploads.
-
-const HOP_BY_HOP = new Set([
-  'connection',
-  'keep-alive',
-  'transfer-encoding',
-  'upgrade',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailer',
-  'host',
-  'content-length',
-]);
-
 function limitRequestBody(stream: ReadableStream<Uint8Array>, maxBytes: number) {
   let total = 0;
   let exceeded = false;
@@ -71,6 +55,8 @@ function limitRequestBody(stream: ReadableStream<Uint8Array>, maxBytes: number) 
 }
 
 async function forward(request: NextRequest, path: string[]) {
+  const denied = checkApiRequest(request);
+  if (denied) return denied;
   const userId = await getAuthenticatedUserId(request);
   if (!userId) {
     return NextResponse.json({ detail: 'Authentication required' }, { status: 401 });
@@ -99,25 +85,18 @@ async function forward(request: NextRequest, path: string[]) {
     throw error;
   }
 
+  // Only the payload type crosses the service boundary. Never copy request
+  // cookies, bearer tokens, proxy metadata or client-provided identities.
   const headers = new Headers();
-  request.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP.has(key.toLowerCase())) {
-      headers.set(key, value);
-    }
-  });
-
+  const contentType = request.headers.get('content-type');
+  if (contentType) headers.set('content-type', contentType);
+  const range = request.headers.get('range');
+  if (path[2] === 'result' && range && /^bytes=\d{0,16}-\d{0,16}$/.test(range)) headers.set('range', range);
   const secret = process.env.AI_SERVICE_SECRET;
-  // Never trust caller-supplied identity/secret headers.
-  headers.delete('x-ai-service-secret');
-  headers.delete('x-user-id');
-  if (secret) {
-    headers.set('X-AI-Service-Secret', secret);
+  if (!secret && process.env.NODE_ENV === 'production') {
+    return NextResponse.json({ detail: 'AI service is unavailable' }, { status: 503 });
   }
-  // Never forward the user's Supabase token or session cookies to the AI
-  // service. The verified user ID is safe only because the AI service also
-  // requires our secret.
-  headers.delete('authorization');
-  headers.delete('cookie');
+  if (secret) headers.set('X-AI-Service-Secret', secret);
   headers.set('X-User-Id', userId);
 
   const method = request.method.toUpperCase();
@@ -150,7 +129,7 @@ async function forward(request: NextRequest, path: string[]) {
       return NextResponse.json({ detail: 'Payload too large' }, { status: 413 });
     }
     return NextResponse.json(
-      { detail: 'AI service is unreachable. Start the ai-service or check NEXT_PUBLIC_AI_API_URL / AI_SERVICE_URL.' },
+      { detail: 'AI service is unavailable. Please try again shortly.' },
       { status: 502 }
     );
   }
@@ -159,12 +138,11 @@ async function forward(request: NextRequest, path: string[]) {
     return NextResponse.json({ detail: 'AI service returned an unsafe redirect' }, { status: 502 });
   }
 
-  const responseHeaders = new Headers();
-  upstream.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP.has(key.toLowerCase()) && key.toLowerCase() !== 'content-encoding') {
-      responseHeaders.set(key, value);
-    }
-  });
+  const responseHeaders = new Headers({ 'Cache-Control': 'private, no-store' });
+  for (const key of ['content-type', 'content-disposition', 'retry-after', 'accept-ranges', 'content-range']) {
+    const value = upstream.headers.get(key);
+    if (value) responseHeaders.set(key, value);
+  }
 
   return new NextResponse(upstream.body, {
     status: upstream.status,

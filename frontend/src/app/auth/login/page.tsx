@@ -12,11 +12,12 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { safeRedirectPath } from '@/lib/safe-redirect';
 import { signIn } from '@/lib/supabase';
 
 const loginSchema = z.object({
   email: z.email('Invalid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(1, 'Enter your password'),
 });
 
 type LoginForm = z.infer<typeof loginSchema>;
@@ -41,8 +42,8 @@ export default function LoginPage() {
       const { error } = await signIn(data.email, data.password);
       if (error) throw error;
       toast({ title: 'Welcome back!', description: 'You have successfully signed in.' });
-      router.push('/dashboard');
-      router.refresh();
+      const next = new URLSearchParams(window.location.search).get('next');
+      router.replace(safeRedirectPath(next));
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Invalid credentials';
       toast({

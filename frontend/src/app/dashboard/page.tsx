@@ -102,7 +102,7 @@ export default function DashboardPage() {
     source: [] as DetectionSource[],
     dateRange: { from: undefined as Date | undefined, to: undefined as Date | undefined },
   });
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 20 });
 
   const { data: user } = useQuery({
     queryKey: ['dashboard-user'],
@@ -248,10 +248,6 @@ export default function DashboardPage() {
   const isRefreshing = detectionsQuery.isFetching || statsQuery.isFetching;
   const lastUpdated = Math.max(detectionsQuery.dataUpdatedAt, statsQuery.dataUpdatedAt);
   const secondsSinceUpdate = lastUpdated ? Math.max(0, Math.round((now - lastUpdated) / 1000)) : null;
-
-  React.useEffect(() => {
-    setPagination((prev) => (prev.total === total ? prev : { ...prev, total }));
-  }, [total]);
 
   return (
     <AppShell>
@@ -507,16 +503,16 @@ export default function DashboardPage() {
                 </Table>
 
                 {/* Pagination */}
-                {pagination.total > pagination.limit && (
+                {total > pagination.limit && (
                   <div className="flex items-center justify-between mt-4">
                     <p className="text-sm text-muted-foreground">
-                      Showing {(pagination.page - 1) * pagination.limit + 1} to {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total}
+                      Showing {(pagination.page - 1) * pagination.limit + 1} to {Math.min(pagination.page * pagination.limit, total)} of {total}
                     </p>
                     <div className="flex gap-2">
                       <Button variant="outline" size="sm" onClick={() => setPagination(p => ({...p, page: p.page - 1}))} disabled={pagination.page === 1}>
                         Previous
                       </Button>
-                      <Button variant="outline" size="sm" onClick={() => setPagination(p => ({...p, page: p.page + 1}))} disabled={pagination.page * pagination.limit >= pagination.total}>
+                      <Button variant="outline" size="sm" onClick={() => setPagination(p => ({...p, page: p.page + 1}))} disabled={pagination.page * pagination.limit >= total}>
                         Next
                       </Button>
                     </div>

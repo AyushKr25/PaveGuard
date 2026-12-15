@@ -355,7 +355,7 @@ export function validateImageFile(file: File): { valid: boolean; error?: string 
 
 export function validateVideoFile(file: File): { valid: boolean; error?: string } {
   const allowedTypes = ['video/mp4', 'video/webm', 'video/quicktime'];
-  const maxSize = 500 * 1024 * 1024; // 500MB
+  const maxSize = 100 * 1024 * 1024; // 100MB
   
   if (!allowedTypes.includes(file.type)) {
     return { valid: false, error: 'Unsupported file type. Please upload MP4, WebM, or MOV.' };
@@ -368,7 +368,7 @@ export function validateVideoFile(file: File): { valid: boolean; error?: string 
     return { valid: false, error: 'The file is empty.' };
   }
   if (file.size > maxSize) {
-    return { valid: false, error: 'File too large. Maximum size is 500MB.' };
+    return { valid: false, error: 'File too large. Maximum size is 100MB.' };
   }
   
   return { valid: true };

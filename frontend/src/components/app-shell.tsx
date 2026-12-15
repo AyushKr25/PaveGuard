@@ -56,15 +56,10 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
   const pathname = usePathname();
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
-  const [mounted, setMounted] = React.useState(false);
   const [user, setUser] = React.useState<AuthUser | null>(null);
   const [role, setRole] = React.useState<string>('USER');
   const [checked, setChecked] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
 
   React.useEffect(() => {
     let active = true;
@@ -98,8 +93,8 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
   const handleSignOut = async () => {
     const supabase = createBrowserSupabaseClient();
     await supabase.auth.signOut();
-    router.push('/');
-    router.refresh();
+    // Drop in-memory queries and the router cache before another account signs in.
+    window.location.replace('/');
   };
 
   if (!checked) {
@@ -181,7 +176,7 @@ export function AppShell({ children, admin = false }: { children: React.ReactNod
               onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
               aria-label="Toggle theme"
             >
-              {!mounted ? (
+              {!checked ? (
                 <span className="h-4 w-4" />
               ) : resolvedTheme === 'dark' ? (
                 <Sun className="h-4 w-4" />

@@ -16,8 +16,8 @@ describe('token verification and session policy', () => {
   it('verifies bearer tokens with getUser instead of trusting getSession', () => {
     expect(read('lib/api-auth.ts')).toContain('supabase.auth.getUser(token)');
     expect(read('app/api/ai/[...path]/route.ts')).toContain('supabase.auth.getUser(token)');
-    expect(read('middleware.ts')).toContain('await supabase.auth.getUser()');
-    for (const file of ['lib/api-auth.ts', 'middleware.ts']) {
+    expect(read('proxy.ts')).toContain('await supabase.auth.getUser()');
+    for (const file of ['lib/api-auth.ts', 'proxy.ts']) {
       expect(read(file)).not.toContain('getSession(');
     }
   });

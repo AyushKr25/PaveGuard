@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useTheme as useNextTheme } from 'next-themes';
 import { useAuthStore } from '@/lib/stores';
 import { createBrowserSupabaseClient } from '@/lib/supabase';
@@ -39,7 +39,7 @@ export function useAuth() {
     });
 
     return () => subscription.unsubscribe();
-  }, [setUser, setLoading]);
+  }, [supabase, setUser, setLoading]);
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -81,19 +81,15 @@ export function useAuth() {
 
 // Media Query Hook
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    if (media.matches !== matches) {
-      setMatches(media.matches);
-    }
-    const listener = () => setMatches(media.matches);
-    media.addEventListener('change', listener);
-    return () => media.removeEventListener('change', listener);
-  }, [matches, query]);
-
-  return matches;
+  return useSyncExternalStore(
+    useCallback((notify) => {
+      const media = window.matchMedia(query);
+      media.addEventListener('change', notify);
+      return () => media.removeEventListener('change', notify);
+    }, [query]),
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
 }
 
 // Theme Hook
@@ -173,7 +169,7 @@ export function useDebounce<T>(value: T, delay: number): T {
 // Throttle Hook
 export function useThrottle<T>(value: T, limit: number): T {
   const [throttledValue, setThrottledValue] = useState<T>(value);
-  const lastRan = useRef(Date.now());
+  const lastRan = useRef(0);
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -264,7 +260,8 @@ export function useClipboard(): { copy: (text: string) => Promise<void>; copied:
 }
 
 // Geolocation Hook
-export function useGeolocation(options: PositionOptions = {}) {
+const defaultLocationOptions: PositionOptions = {};
+export function useGeolocation(options: PositionOptions = defaultLocationOptions) {
   const [position, setPosition] = useState<GeolocationPosition | null>(null);
   const [error, setError] = useState<GeolocationPositionError | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -306,9 +303,9 @@ export function useGeolocation(options: PositionOptions = {}) {
   }, [options]);
 
   useEffect(() => {
-    getCurrentPosition();
+    const timer = window.setTimeout(getCurrentPosition, 0);
     const cleanup = watchPosition();
-    return cleanup;
+    return () => { window.clearTimeout(timer); cleanup?.(); };
   }, [getCurrentPosition, watchPosition]);
 
   return { position, error, isLoading, getCurrentPosition };

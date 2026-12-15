@@ -33,7 +33,7 @@ import type { JobStatusResponse, Detection, SeverityLevel } from '@/types';
 import { AppShell } from '@/components/app-shell';
 import { LocationPicker } from '@/components/location-picker';
 
-const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500MB
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
 
 export default function VideoDetectionPage() {
   const { toast } = useToast();
@@ -305,7 +305,7 @@ export default function VideoDetectionPage() {
                       <p className="text-lg font-medium">Drag & drop a video here</p>
                       <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
                       <p className="text-xs text-muted-foreground mt-2">
-                        MP4, WebM, MOV up to 500MB
+                        MP4, WebM, MOV up to 100MB
                       </p>
                     </div>
                   )}

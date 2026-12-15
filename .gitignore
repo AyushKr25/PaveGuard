@@ -81,6 +81,7 @@ __pycache__/
 *.onnx
 *.engine
 models/
+!frontend/src/app/api/admin/models/
 weights/
 
 # Datasets

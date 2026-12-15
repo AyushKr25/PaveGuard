@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { createBrowserSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { ThemeProvider } from 'next-themes';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
@@ -21,6 +22,22 @@ export function Providers({ children, nonce }: { children: React.ReactNode; nonc
         },
       })
   );
+
+  React.useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let current: string | null = null;
+    const { data: { subscription } } = createBrowserSupabaseClient().auth.onAuthStateChange((_event, session) => {
+      const next = session?.user.id ?? null;
+      if (current && current !== next) {
+        queryClient.clear();
+        if (!window.location.pathname.startsWith('/auth/')) {
+          window.location.replace(next ? '/dashboard' : '/');
+        }
+      }
+      current = next;
+    });
+    return () => subscription.unsubscribe();
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

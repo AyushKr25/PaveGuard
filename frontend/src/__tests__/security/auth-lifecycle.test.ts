@@ -15,6 +15,8 @@ describe('Security check 9 — auth redirect handling', () => {
 
   it.each([
     ['protocol-relative', '//evil.example'],
+    ['normalized double slash', '/foo/..//evil.example'],
+    ['encoded relative path', '%2Fdashboard'],
     ['absolute URL', 'https://evil.example/login'],
     ['http URL', 'http://evil.example'],
     ['scheme payload', 'javascript:alert(1)'],

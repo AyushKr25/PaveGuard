@@ -3,7 +3,7 @@
 > **Production-ready AI-powered road pothole and road-damage detection platform**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Next.js](https://img.shields.io/badge/Next.js-14-black)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110-green)](https://fastapi.tiangolo.com/)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E)](https://supabase.com/)
 [![YOLO](https://img.shields.io/badge/YOLO-Ultralytics-00FFFF)](https://ultralytics.com/)
@@ -16,13 +16,9 @@ SmartPothole AI is a comprehensive platform for detecting, analyzing, and mappin
 
 ## Live Deployment
 
-| Component | URL |
-|-----------|-----|
-| Production frontend | [https://paveguard.onrender.com](https://paveguard.onrender.com) |
-| AI service health | [https://paveguard-ai.onrender.com/health](https://paveguard-ai.onrender.com/health) |
-| AI service readiness | [https://paveguard-ai.onrender.com/ready](https://paveguard-ai.onrender.com/ready) |
+[Open PaveGuard](https://paveguard.onrender.com)
 
-The frontend and AI service are deployed on Render. The AI service runs the trained pothole-detection model with ONNX Runtime on CPU.
+The browser uses this one URL for the web app and its authenticated AI proxy. Render hosts the Next.js app and ONNX CPU service. On the free plan the first visit or detection after an idle period can take about a minute.
 
 ### Key Features
 
@@ -56,7 +52,7 @@ The frontend and AI service are deployed on Render. The AI service runs the trai
 
 | Layer | Technology |
 |-------|------------|
-| Frontend | Next.js 14, TypeScript, Tailwind CSS, shadcn/ui |
+| Frontend | Next.js 16, TypeScript, Tailwind CSS, shadcn/ui |
 | Backend | FastAPI, Python 3.11+, Ultralytics YOLO |
 | Database | Supabase (PostgreSQL + Auth + Storage + Realtime) |
 | AI/ML | YOLOv11 (Detection + Segmentation), BoT-SORT Tracking |
@@ -68,7 +64,7 @@ The frontend and AI service are deployed on Render. The AI service runs the trai
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24
 - Python 3.11+
 - Docker & Docker Compose (optional)
 - Supabase account
@@ -77,8 +73,8 @@ The frontend and AI service are deployed on Render. The AI service runs the trai
 ### 1. Clone and Configure
 
 ```bash
-git clone https://github.com/your-org/smartpothole-ai.git
-cd smartpothole-ai
+git clone https://github.com/AyushKr25/PaveGuard.git
+cd PaveGuard
 cp .env.example .env.local
 # Edit .env.local with your credentials
 ```

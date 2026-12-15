@@ -42,6 +42,26 @@ def test_wrong_secret_is_unauthorized():
     assert exc.value.status_code == 401
 
 
+def test_rejects_invalid_service_auth_before_reading_body(monkeypatch):
+    from app.main import authenticate_body
+    from starlette.requests import Request
+
+    monkeypatch.setattr(settings, "ai_service_secret", "configured-secret")
+
+    async def unexpected(*args):
+        pytest.fail("An unauthenticated upload must never reach the parser")
+
+    request = Request({"type": "http", "method": "POST", "path": "/predict/image",
+                       "headers": []}, receive=unexpected)
+    assert asyncio.run(authenticate_body(request, unexpected)).status_code == 401
+
+
+def test_non_ascii_header_is_unauthorized():
+    with pytest.raises(HTTPException) as exc:
+        call_verify("configured-secret", "invalid-£")
+    assert exc.value.status_code == 401
+
+
 def test_correct_secret_is_accepted():
     assert call_verify("configured-secret", "configured-secret") is True
 

@@ -2,7 +2,7 @@
 const isProduction = process.env.NODE_ENV === 'production';
 
 // API responses are never HTML. The per-request page CSP is set by
-// src/middleware.ts because it needs a nonce.
+// src/proxy.ts because it needs a nonce.
 const API_CSP =
   "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -45,6 +45,7 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   output: 'standalone',
+  outputFileTracingRoot: require('path').join(__dirname, '..'),
   experimental: {
     serverActions: {
       bodySizeLimit: '2mb',

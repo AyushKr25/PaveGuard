@@ -44,8 +44,10 @@ export function isAllowedAiRequest(method: string, segments: string[]): boolean 
 // Resource limits applied before any bytes reach the AI service (check 16).
 export function aiBodyLimitBytes(segments: string[]): number {
   const path = segments.join('/');
-  if (path === 'predict/video') return 500 * 1024 * 1024;
-  if (path === 'predict/image') return 10 * 1024 * 1024;
+  // Multipart boundaries and field names add a small amount to the file size.
+  const formOverhead = 64 * 1024;
+  if (path === 'predict/video') return 100 * 1024 * 1024 + formOverhead;
+  if (path === 'predict/image') return 10 * 1024 * 1024 + formOverhead;
   if (path === 'predict/frame' || path === 'track/frame') return 5 * 1024 * 1024;
   if (path === 'severity') return 64 * 1024;
   return 0;
@@ -55,7 +57,7 @@ export function aiTimeoutMs(method: string, segments: string[]): number {
   const path = segments.join('/');
   if (path === 'predict/video') return 300_000;
   if (path.startsWith('jobs/') && path.endsWith('/result')) return 300_000;
-  if (path === 'predict/image') return 60_000;
-  if (path === 'predict/frame' || path === 'track/frame' || path === 'severity') return 30_000;
-  return 15_000;
+  // A Render instance may need to start and download the model on the first request.
+  if (path.startsWith('jobs/')) return 15_000;
+  return 90_000;
 }

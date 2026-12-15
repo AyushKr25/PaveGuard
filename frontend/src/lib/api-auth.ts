@@ -1,20 +1,19 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { createServiceSupabaseClient } from '@/lib/supabase-server';
-import { roleAtLeast, type Role } from '@/lib/roles';
+import { isRole, roleAtLeast, type Role } from '@/lib/roles';
 
 // Shared server-side guard for management API routes. Verifies the Bearer
 // token, loads the caller's profile role, and enforces the minimum role.
-// The service client is only used AFTER the caller's own role is checked,
-// mirroring what RLS would enforce (is_admin / is_manager_or_admin).
+// Return the server client to handlers only after verifying the caller's role.
 
 type ServiceClient = ReturnType<typeof createServiceSupabaseClient>;
 
-export type AuthSuccess = { supabase: ServiceClient; userId: string; role: Role };
+export type AuthSuccess = { supabase: ServiceClient; userId: string; sessionId: string; role: Role };
 export type AuthResult = AuthSuccess | { error: NextResponse };
 
 export async function requireRole(request: NextRequest, minimum: Role): Promise<AuthResult> {
-  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const token = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) {
     return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
@@ -25,13 +24,22 @@ export async function requireRole(request: NextRequest, minimum: Role): Promise<
     return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-
-  if (!roleAtLeast(profile?.role, minimum)) {
+  // Only inspect the session claim after Auth has verified this exact token.
+  // The database binds it to the verified user and checks it is still active.
+  let sessionId: unknown;
+  try {
+    sessionId = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).session_id;
+  } catch {
+    sessionId = null;
+  }
+  if (typeof sessionId !== 'string' || !/^[0-9a-f-]{36}$/i.test(sessionId)) {
+    return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  }
+  const { data: role, error: roleError } = await supabase.rpc('management_role', {
+    actor_id: user.id,
+    actor_session: sessionId,
+  });
+  if (roleError || !isRole(role) || !roleAtLeast(role, minimum)) {
     return {
       error: NextResponse.json(
         { error: 'Forbidden', detail: `Requires ${minimum} role or higher.` },
@@ -40,7 +48,7 @@ export async function requireRole(request: NextRequest, minimum: Role): Promise<
     };
   }
 
-  return { supabase, userId: user.id, role: (profile?.role ?? 'USER') as Role };
+  return { supabase, userId: user.id, sessionId, role };
 }
 
 export function isAuthError(result: AuthResult): result is { error: NextResponse } {

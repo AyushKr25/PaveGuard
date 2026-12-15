@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { NextRequest } from 'next/server';
-import { middleware } from '@/middleware';
+import { proxy as middleware } from '@/proxy';
 import { resetRateLimits } from '@/lib/rate-limit';
 
 function apiRequest(

@@ -87,8 +87,10 @@ export default function MapPage() {
   const isLoadingRef = useRef(false);
   const detectionsRef = useRef<DetectionRecord[]>([]);
   const clusterRef = useRef(clusterEnabled);
-  filtersRef.current = filters;
-  clusterRef.current = clusterEnabled;
+  useEffect(() => {
+    filtersRef.current = filters;
+    clusterRef.current = clusterEnabled;
+  }, [filters, clusterEnabled]);
 
   // Initialize Leaflet map. The container mounts after AppShell resolves the
   // user session, so retry until the ref is attached.
@@ -115,8 +117,8 @@ export default function MapPage() {
       });
 
       const map = L.map(mapRef.current!, {
-        center: mapCenter,
-        zoom: mapZoom,
+        center: [0, 0],
+        zoom: 2,
         zoomControl: false,
       });
 
@@ -142,7 +144,7 @@ export default function MapPage() {
       });
 
       // Load initial markers (isInitial lets the fallback center on data)
-      loadMarkersRef.current(mapCenter[0], mapCenter[1], true);
+      loadMarkersRef.current(0, 0, true);
 
       // Get user location
       if (navigator.geolocation) {
@@ -250,9 +252,9 @@ export default function MapPage() {
 
   // Keep the Leaflet handlers and filter effects calling the latest loader
   const loadMarkersRef = useRef(loadMarkers);
-  loadMarkersRef.current = loadMarkers;
+  useEffect(() => { loadMarkersRef.current = loadMarkers; });
 
-  const updateMapMarkers = (detections: DetectionRecord[]) => {
+  function updateMapMarkers(detections: DetectionRecord[]) {
     const map = mapInstanceRef.current;
     if (!map) return;
 
@@ -335,7 +337,6 @@ export default function MapPage() {
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     updateMapMarkers(detectionsRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clusterEnabled]);
 
   const handleLocate = () => {

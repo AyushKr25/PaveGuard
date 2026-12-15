@@ -48,7 +48,10 @@ export function DetectionsPanel() {
     setLoading(false);
   }, [toast]);
 
-  React.useEffect(() => { load(filter); }, [filter, load]);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => void load(filter), 0);
+    return () => window.clearTimeout(timer);
+  }, [filter, load]);
 
   const moderate = async (id: string, status: string) => {
     setBusyId(id);

@@ -54,6 +54,8 @@ def npm_findings() -> tuple[int, list[dict]]:
         data = json.loads(output)
     except json.JSONDecodeError:
         return -1, []
+    if "metadata" not in data or "error" in data:
+        return -1, []
     metadata = data.get("metadata", {}).get("vulnerabilities", {})
     findings: list[dict] = []
     for name, vuln in data.get("vulnerabilities", {}).items():
@@ -119,6 +121,9 @@ def main() -> int:
     allowlist = load_allowlist()
     npm_total, npm = npm_findings()
     pip_total, pip = pip_findings()
+    if npm_total < 0 or pip_total < 0:
+        print("FAILED: a dependency scan could not complete.", file=sys.stderr)
+        return 1
     all_findings = npm + pip
     blocked: list[dict] = []
     allowed: list[dict] = []

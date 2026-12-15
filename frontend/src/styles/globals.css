@@ -4,6 +4,8 @@
 
 @layer base {
   :root {
+    --font-dm-sans: 'DM Sans Variable';
+    --font-jetbrains-mono: 'JetBrains Mono Variable';
     --background: 60 10% 97%;
     --foreground: 160 10% 12%;
     --card: 0 0% 100%;

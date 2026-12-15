@@ -126,7 +126,7 @@ describe('production configuration and error handling (30)', () => {
   });
 
   it('sets no-store on middleware responses', () => {
-    expect(read('frontend/src/middleware.ts')).toMatch(/headers\.set\('Cache-Control', 'no-store'\)/);
+    expect(read('frontend/src/proxy.ts')).toMatch(/headers\.set\('Cache-Control', 'no-store'\)/);
   });
 
   it('disables FastAPI interactive docs by default', () => {
@@ -147,7 +147,7 @@ describe('production configuration and error handling (30)', () => {
 describe('dependency audit artifacts (28)', () => {
   it('uses patched framework and schema versions', () => {
     const pkg = JSON.parse(read('frontend/package.json'));
-    expect(pkg.dependencies.next).toMatch(/^\^?14\.2\.35$/);
+    expect(pkg.dependencies.next).toBe('16.5.1');
     expect(pkg.dependencies.zod).toMatch(/^\^?4\./);
   });
 
@@ -162,7 +162,7 @@ describe('dependency audit artifacts (28)', () => {
 
   it('has only dated, reasoned audit exceptions', () => {
     const entries = JSON.parse(read('scripts/security/dependency_allowlist.json'));
-    expect(entries.length).toBeGreaterThan(0);
+    expect(entries).toEqual([]);
     for (const entry of entries) {
       expect(entry.reason.length).toBeGreaterThan(20);
       expect(Date.parse(entry.expires)).toBeGreaterThan(Date.parse('2027-01-01'));

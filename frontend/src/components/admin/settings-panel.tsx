@@ -43,7 +43,10 @@ export function SettingsPanel() {
     setLoading(false);
   }, [toast]);
 
-  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   const save = async (key: string, rawValue: string) => {
     let value: unknown;

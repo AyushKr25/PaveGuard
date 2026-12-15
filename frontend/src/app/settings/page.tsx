@@ -105,8 +105,8 @@ export default function SettingsPage() {
       toast({ title: 'Current password required', description: 'Re-enter your current password before changing it.', variant: 'destructive' });
       return;
     }
-    if (password.length < 8) {
-      toast({ title: 'Password too short', description: 'Use at least 8 characters.', variant: 'destructive' });
+    if (password.length < 12) {
+      toast({ title: 'Password too short', description: 'Use at least 12 characters.', variant: 'destructive' });
       return;
     }
     setIsSaving(true);
@@ -167,7 +167,7 @@ export default function SettingsPage() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="newpass">New password</Label>
-              <Input id="newpass" type="password" minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <Input id="newpass" type="password" minLength={12} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
             <Button onClick={changePassword} disabled={isSaving || !password || !currentPassword}>
               Update password

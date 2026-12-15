@@ -9,7 +9,7 @@ export function safeRedirectPath(
   value: string | null | undefined,
   fallback = '/dashboard'
 ): string {
-  if (!value) return fallback;
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return fallback;
   // Bound the input before decoding so oversized inputs cannot be used for
   // decode/regex work (check 25).
   if (value.length > 2048) return fallback;
@@ -35,7 +35,7 @@ export function safeRedirectPath(
   // Resolve against a fixed origin: anything that escapes it is rejected.
   try {
     const resolved = new URL(decoded, 'https://paveguard.invalid');
-    if (resolved.origin !== 'https://paveguard.invalid') return fallback;
+    if (resolved.origin !== 'https://paveguard.invalid' || resolved.pathname.startsWith('//')) return fallback;
   } catch {
     return fallback;
   }

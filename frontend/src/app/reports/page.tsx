@@ -37,7 +37,8 @@ export default function ReportsPage() {
   }, []);
 
   React.useEffect(() => {
-    loadReports();
+    const timer = window.setTimeout(() => void loadReports(), 0);
+    return () => window.clearTimeout(timer);
   }, [loadReports]);
 
   const generate = async (format: 'csv' | 'json') => {

@@ -20,9 +20,9 @@ function assertConfigured() {
 }
 
 // Server client bound to the request cookies (App Router)
-export function createServerSupabaseClient(): SupabaseClient<Database> {
+export async function createServerSupabaseClient(): Promise<SupabaseClient<Database>> {
   assertConfigured();
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   return createServerClient<Database>(supabaseUrl!, supabaseAnonKey!, {
     cookieOptions: supabaseCookieOptions(),
     cookies: {

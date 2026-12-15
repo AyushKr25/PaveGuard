@@ -46,8 +46,8 @@ describe('outbound AI service destination validation', () => {
     );
     expect(route).toContain("redirect: 'manual'");
     expect(route).toContain('resolveAiServiceUrl(process.env.AI_SERVICE_URL)');
-    expect(route).toContain("headers.delete('authorization')");
-    expect(route).toContain("headers.delete('cookie')");
+    expect(route).not.toContain('request.headers.forEach');
+    expect(route).not.toContain('new Headers(request.headers)');
     expect(route).not.toContain('request.nextUrl.href');
   });
 });

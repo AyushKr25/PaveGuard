@@ -71,13 +71,13 @@ export function checkRequestOrigin(input: OriginCheckInput): OriginCheckResult {
 
   // Origin: null is sent by sandboxed iframes and opaque documents. It must
   // never authorize a state change.
-  if ((input.origin || '').toLowerCase() === 'null') {
+  if (input.origin != null) {
     return { allowed: false, reason: 'opaque origin' };
   }
 
   // No Origin header: accept only if a Referer (when present) is trusted.
   const referer = normalizeOrigin(input.referer);
-  if (referer && !allowed.has(referer)) {
+  if (input.referer != null && (!referer || !allowed.has(referer))) {
     return { allowed: false, reason: 'untrusted referer' };
   }
 

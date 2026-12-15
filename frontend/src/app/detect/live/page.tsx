@@ -73,6 +73,7 @@ export default function LiveDetectionPage() {
   const [iouThreshold, setIouThreshold] = useState(0.45);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [stats, setStats] = useState({
+    inferences: 0,
     fps: 0,
     inferenceLatency: 0,
     currentDetections: 0,
@@ -94,11 +95,13 @@ export default function LiveDetectionPage() {
   const iouRef = useRef(iouThreshold);
   const modeRef = useRef(inferenceMode);
   const aiOnlineRef = useRef(false);
-  inferenceFpsRef.current = inferenceFps;
-  confidenceRef.current = confidenceThreshold;
-  iouRef.current = iouThreshold;
-  modeRef.current = inferenceMode;
-  aiOnlineRef.current = aiStatus === 'online';
+  useEffect(() => {
+    inferenceFpsRef.current = inferenceFps;
+    confidenceRef.current = confidenceThreshold;
+    iouRef.current = iouThreshold;
+    modeRef.current = inferenceMode;
+    aiOnlineRef.current = aiStatus === 'online';
+  }, [inferenceFps, confidenceThreshold, iouThreshold, inferenceMode, aiStatus]);
 
   // AI service health (polled while offline so the badge recovers)
   useEffect(() => {
@@ -196,6 +199,7 @@ export default function LiveDetectionPage() {
       setDetections(response.detections);
       setStats(prev => ({
         ...prev,
+        inferences: prev.inferences + 1,
         inferenceLatency: Math.round(latency),
         currentDetections: response.detections.length,
         cumulativeDetections: sessionStatsRef.current.cumulativeDetections,
@@ -477,7 +481,7 @@ export default function LiveDetectionPage() {
     setDetections([]);
     setIsRunning(false);
     setIsPaused(false);
-    setStats({ fps: 0, inferenceLatency: 0, currentDetections: 0, cumulativeDetections: 0, sessionDuration: 0 });
+    setStats({ inferences: 0, fps: 0, inferenceLatency: 0, currentDetections: 0, cumulativeDetections: 0, sessionDuration: 0 });
   }, [stream]);
 
   // Stop the session cleanly when leaving the page
@@ -601,7 +605,7 @@ export default function LiveDetectionPage() {
                   : 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
               )}
             >
-              {aiStatus === 'online' ? `AI online${aiModelName ? ` · ${aiModelName}` : ''}` : 'AI offline — inference paused'}
+              {aiStatus === 'online' ? `AI online${aiModelName ? ` · ${aiModelName}` : ''}` : aiStatus === 'checking' ? 'Connecting to AI…' : 'AI offline — inference paused'}
             </Badge>
           </div>
 
@@ -678,7 +682,7 @@ export default function LiveDetectionPage() {
                     <div className="absolute top-4 right-4 max-w-xs bg-amber-500/90 text-white px-3 py-2 rounded-lg text-xs font-medium">
                       {browserModeUnavailable
                         ? 'Browser (ONNX) inference is not available in this build — no ONNX model is bundled. Switch to Cloud or Auto to run detection.'
-                        : 'AI service is offline — inference is paused. Start the ai-service (port 8000) or switch modes.'}
+                        : aiStatus === 'checking' ? 'Starting AI. The first connection can take a minute.' : 'AI service is offline. Retrying automatically.'}
                     </div>
                   )}
 
@@ -945,7 +949,7 @@ export default function LiveDetectionPage() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="p-3 bg-muted rounded-lg">
                       <p className="text-xs text-muted-foreground">Frames analyzed</p>
-                      <p className="text-lg font-bold">{sessionStatsRef.current.inferences}</p>
+                      <p className="text-lg font-bold">{stats.inferences}</p>
                     </div>
                     <div className="p-3 bg-muted rounded-lg">
                       <p className="text-xs text-muted-foreground flex items-center gap-1">

@@ -5,11 +5,11 @@
 #
 #   docker build -f frontend/Dockerfile .
 #
-# On Railway: set the service root directory to the repo root and
-# RAILWAY_DOCKERFILE_PATH=frontend/Dockerfile. NEXT_PUBLIC_* values are build
+# On Render set the service root to the repo root and the Dockerfile path
+# to frontend/Dockerfile. NEXT_PUBLIC_* values are build
 # arguments; server-only secrets are injected at runtime.
 
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 ENV HUSKY=0
