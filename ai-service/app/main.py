@@ -300,8 +300,8 @@ async def predict_image(
         
         # Run inference
         start_time = time.time()
-        detections = inference_engine.predict(
-            image,
+        detections = await asyncio.to_thread(
+            inference_engine.predict, image,
             confidence_threshold=confidence_threshold if confidence_threshold is not None else settings.confidence_threshold,
             iou_threshold=iou_threshold if iou_threshold is not None else settings.iou_threshold,
         )
@@ -376,8 +376,8 @@ async def _predict_frame_body(body: dict, user_id: Optional[str] = None):
 
         # Run inference
         start_time = time.time()
-        detections = inference_engine.predict(
-            image,
+        detections = await asyncio.to_thread(
+            inference_engine.predict, image,
             confidence_threshold=confidence_threshold if confidence_threshold is not None else settings.confidence_threshold,
             iou_threshold=iou_threshold if iou_threshold is not None else settings.iou_threshold,
         )

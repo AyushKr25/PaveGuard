@@ -108,3 +108,48 @@ def test_cancelled_job_cannot_resume(tmp_path):
         model.predict.assert_not_called()
         assert (await manager.get_job("cancel")).status == "cancelled"
     asyncio.run(run())
+
+
+def test_image_and_frame_inference_allow_concurrent_health_checks(monkeypatch):
+    """Render polls health even while the single inference slot is occupied."""
+    import threading
+    import app.main as main
+    from app.schemas import ModelInfo
+
+    model = Mock()
+    model.device.type = "cpu"
+    model.model_info = ModelInfo(
+        name="detector", version="test", task="detect", weights_path="test",
+        device="cpu", half_precision=False, image_size=640, classes=["pothole"],
+        confidence_threshold=0.2, iou_threshold=0.45,
+    )
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    monkeypatch.setattr(main, "inference_engine", model)
+    monkeypatch.setattr(main, "validate_upload", AsyncMock())
+    monkeypatch.setattr(main, "scan_upload", AsyncMock())
+    monkeypatch.setattr(main, "load_image_from_upload", AsyncMock(return_value=image))
+    monkeypatch.setattr(main, "base64_to_image", lambda _: image)
+
+    async def check(operation):
+        started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def predict(*args, **kwargs):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(3):
+                raise AssertionError("Inference blocked the health check")
+            return []
+
+        model.predict.side_effect = predict
+        task = asyncio.create_task(operation)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            health = await asyncio.wait_for(main.health_check(), timeout=1)
+            assert health.model_loaded and not task.done()
+        finally:
+            release.set()
+            await task
+
+    asyncio.run(check(main.predict_image(None, None, None, False, True)))
+    asyncio.run(check(main._predict_frame_body({"image_base64": "aGVsbG8="})))
