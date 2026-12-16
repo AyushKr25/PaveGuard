@@ -8,7 +8,7 @@ Status key: **DONE** = fixed and verified; **N/A** = audited, feature does not e
 **LIVE VULNERABLE** = the fix exists in code but the hosted database is still exploitable.
 
 > **Hosted database migrations applied 2026-12-12.** All four pending migrations
-> were applied to project `dtrujjdvgrfudcwesxam` through the Supabase Management
+> were applied to the hosted Supabase project through the Supabase Management
 > API. Live probes then confirmed that self-promotion is blocked, cross-user
 > table/RPC/storage isolation holds, and role changes revoke the target user's
 > sessions. The Management API token was held in memory only and is not stored
@@ -179,7 +179,7 @@ role values constrained to `USER|MANAGER|ADMIN`.
   project on 2026-12-12 and passed 5/5.
 
 ### Hosted apply and verification
-The migration was applied to hosted project `dtrujjdvgrfudcwesxam` on
+The migration was applied to the hosted Supabase project on
 2026-12-12 with `python scripts/security/apply_pending_migrations.py`. The
 Management API token was held in memory only and is not stored in the
 repository. The live two-account probe then passed:
@@ -283,7 +283,7 @@ prints no secrets. `--dry-run` previews the statements without a token.
 - `frontend/src/__tests__/security/storage-database.test.ts` — migration/policy guards.
 - Live `verify_cross_user.py`: owner upload PASS, cross-user signed URL denied, cross-user object download denied.
 - Real PostgreSQL (PGlite) execution: storage migration applies cleanly; owner upload accepted, cross-user folder/executable/traversal inserts denied, owner-only SELECT and manager read-only access verified.
-- **Hosted verification (2026-12-12):** the bucket limits and storage policies were applied to `dtrujjdvgrfudcwesxam`. `verify_cross_user.py` then confirmed owner upload succeeds while cross-user signed URLs and object downloads are denied; no cross-user storage read was possible.
+- **Hosted verification (2026-12-12):** the bucket limits and storage policies were applied to the hosted Supabase project. `verify_cross_user.py` then confirmed owner upload succeeds while cross-user signed URLs and object downloads are denied; no cross-user storage read was possible.
 
 ---
 
@@ -388,10 +388,11 @@ results, manager visibility, owner-trigger rejection, storage traversal/extensio
 rejection, and least-privilege `has_function_privilege` assertions.
 
 ### Apply and verify (completed 2026-12-12)
-The four migrations were applied to `dtrujjdvgrfudcwesxam` through the Management API. The token was held in memory only and removed from the process environment afterward. For reproducibility:
+The four migrations were applied to the hosted Supabase project through the Management API. The token was held in memory only and removed from the process environment afterward. For reproducibility:
 
 ```powershell
-$env:SUPABASE_MGMT_TOKEN = '<token with access to dtrujjdvgrfudcwesxam>'
+$env:SUPABASE_PROJECT_REF = '<project-ref>'
+$env:SUPABASE_MGMT_TOKEN = '<token>'
 python scripts/security/apply_pending_migrations.py
 Remove-Item Env:SUPABASE_MGMT_TOKEN
 ```
@@ -614,7 +615,7 @@ hosted DB: session revocation probe          → user 403, service 200 removed=1
 ## Open items
 
 - **Hosted database (checks 8, 12, 17, 22):** resolved 2026-12-12. All four
-  migrations were applied to `dtrujjdvgrfudcwesxam` and the live probes passed.
+  migrations were applied to the hosted Supabase project and the live probes passed.
 - **Credential hygiene:** the Management API token used for this run was supplied
   interactively. Rotate it if it was pasted into chat or terminal history; it is
   not stored in the repository.

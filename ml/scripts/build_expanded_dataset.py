@@ -24,13 +24,14 @@ Output:
 import hashlib
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path.cwd()
 RAW = ROOT / "ml/datasets/raw/pothole-yolov8"
 OLD = ROOT / "ml/datasets/pothole"
 OUT = ROOT / "ml/datasets/pothole-expanded"
-DL = Path(r"C:/Users/ayush/AppData/Local/Temp/opencode/dldata")
+DL = Path(tempfile.gettempdir()) / "opencode" / "dldata"
 
 RUPESH = DL / "rupesh002/pothole.v1i.yolov4pytorch"
 MUPD = DL / "mwpd"  # extracted root, inspected at runtime

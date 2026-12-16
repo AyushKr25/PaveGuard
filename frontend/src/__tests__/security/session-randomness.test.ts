@@ -43,7 +43,7 @@ describe('token verification and session policy', () => {
     expect(config).toMatch(/refresh_token_reuse_interval = 10/);
     expect(config).toMatch(/reauthentication_interval = "24h"/);
     expect(config).toMatch(/secure_password_change = true/);
-    expect(config).toMatch(/minimum_password_length = 8/);
+    expect(config).toMatch(/minimum_password_length = 12/);
   });
 
   it('revokes other sessions after a password change', () => {

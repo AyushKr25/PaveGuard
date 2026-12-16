@@ -1,10 +1,9 @@
-# SmartPothole AI
+# PaveGuard (SmartPothole AI)
 
 > **Production-ready AI-powered road pothole and road-damage detection platform**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110-green)](https://fastapi.tiangolo.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.141.1-green)](https://fastapi.tiangolo.com/)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E)](https://supabase.com/)
 [![YOLO](https://img.shields.io/badge/YOLO-Ultralytics-00FFFF)](https://ultralytics.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue)](https://docker.com/)
@@ -62,98 +61,34 @@ The browser uses this one URL for the web app and its authenticated AI proxy. Re
 
 ## Quick Start
 
-### Prerequisites
+### Restore on a new computer
 
-- Node.js 24
-- Python 3.11+
-- Docker & Docker Compose (optional)
-- Supabase account
-- NVIDIA GPU (recommended for AI service)
+Install Git, Python 3.12 and Node.js 24. Run these commands in a new folder.
 
-### 1. Clone and Configure
-
-```bash
+```powershell
 git clone https://github.com/AyushKr25/PaveGuard.git
-cd PaveGuard
-cp .env.example .env.local
-# Edit .env.local with your credentials
+Set-Location PaveGuard
+python scripts/restore.py --configure
 ```
 
-### 2. Supabase Setup
+The script verifies both model downloads before installing them. It asks for the existing Supabase project URL and API keys, then generates a local secret shared by the two services. Omit `--configure` to download only the models. Never put real keys in this repository.
 
-1. Create a new Supabase project
-2. Run migrations:
-   ```bash
-   cd supabase
-   supabase link --project-ref your-project-ref
-   supabase db push
-   ```
-3. Configure storage buckets and RLS policies (see `supabase/` directory)
+Follow [the recovery guide](docs/RECOVERY.md) for the Windows startup commands, optional Docker setup, training files and verification. Reconnect to the existing hosted Supabase project to retain its accounts and data. A new checkout does not require running migrations.
 
-### 3. AI Model Setup
+### Production deployment
 
-Place your trained YOLO model weights in `ai-service/models/`:
+PaveGuard runs on Render with Supabase Auth, Postgres and Storage. The frontend uses the authenticated `/api/ai` proxy on the same origin.
 
-```bash
-mkdir -p ai-service/models
-# Place your best.pt or yolo11n-seg.pt here
-```
+1. Build the AI service from `ai-service/Dockerfile` with `ai-service` as the build context. Configure the ONNX model URL and CPU inference settings.
+2. Build the frontend from `frontend/Dockerfile` with the repository root as its build context. Supply only public settings as build arguments.
+3. Set the same server-only `AI_SERVICE_SECRET` on both services and set `AI_SERVICE_URL` on the frontend server. Configure the site and callback URLs in Supabase Auth.
 
-For development without custom weights, the system will use a pretrained model with a clear "DEMO MODE" indicator.
-
-### 4. Local Development
-
-#### Option A: Docker (Recommended)
-
-```bash
-docker-compose up -d
-# Frontend: http://localhost:3000
-# AI Service: http://localhost:8000
-# AI Docs: http://localhost:8000/docs
-```
-
-#### Option B: Manual
-
-```bash
-# Terminal 1: Frontend
-cd frontend
-npm install
-npm run dev
-
-# Terminal 2: AI Service
-cd ai-service
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### 5. Production Deployment
-
-See **[docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md)** for the
-complete, verified runbook: Railway (frontend + AI), Vercel (frontend
-alternative), Supabase Auth setup, the first-admin bootstrap,
-environment-variable tables, and verification. The older
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) is retained for its Kubernetes,
-monitoring, scaling, and rollback reference sections.
-
-Key points:
-
-1. Publish `ai-service/models/best.onnx` as a GitHub Release asset (weights
-   are gitignored) and set `AI_MODEL_URL` plus `AI_MODEL_PROVIDER=onnx` on the
-   AI service. The container downloads it on first boot.
-2. Deploy the AI service from `ai-service/Dockerfile`.
-3. Deploy the frontend from `frontend/Dockerfile` (Railway, full upload
-   support) or import the repo into Vercel (4.5 MB request-body limit).
-4. Set the Supabase Site URL/redirect URLs and promote the first admin.
-
-The hosted Supabase database is already migrated; do not run `supabase db
-reset` against it.
+See the [deployment runbook](docs/DEPLOYMENT_RUNBOOK.md) for configuration details. The hosted database is already migrated. Check its migration history before applying changes and never run a database reset against production.
 
 ## Project Structure
 
 ```
-smartpothole-ai/
+PaveGuard/
 ├── frontend/                 # Next.js Application
 │   ├── src/
 │   │   ├── app/             # App Router pages
@@ -193,7 +128,6 @@ smartpothole-ai/
 │
 ├── docs/                    # Documentation
 ├── scripts/                 # Utility scripts
-├── tests/                   # E2E tests
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
@@ -287,14 +221,15 @@ thresholds:
 ## Testing
 
 ```bash
-# Frontend tests
-cd frontend && npm run test
+# From the repository root
+npm test --workspace=frontend -- --runInBand
+npm run typecheck --workspace=frontend
+python scripts/security/secret_scan.py
+python scripts/security/dependency_scan.py
 
 # Backend tests
-cd ai-service && pytest
-
-# E2E tests
-npm run test:e2e
+cd ai-service
+python -m pytest tests
 ```
 
 ## Contributing
@@ -306,10 +241,6 @@ npm run test:e2e
 5. Submit a pull request
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
 
 ## Disclaimer
 
@@ -328,6 +259,5 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ## Support
 
-- Issues: [GitHub Issues](https://github.com/your-org/smartpothole-ai/issues)
-- Discussions: [GitHub Discussions](https://github.com/your-org/smartpothole-ai/discussions)
+- Issues: [GitHub Issues](https://github.com/AyushKr25/PaveGuard/issues)
 - Security: [SECURITY.md](SECURITY.md)

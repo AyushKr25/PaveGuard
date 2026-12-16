@@ -10,7 +10,7 @@ By participating in this project, you agree to abide by our Code of Conduct. Ple
 
 ### Reporting Bugs
 
-1. Check if the bug has already been reported in [Issues](https://github.com/your-org/smartpothole-ai/issues)
+1. Check if the bug has already been reported in [Issues](https://github.com/AyushKr25/PaveGuard/issues)
 2. If not, create a new issue with:
    - Clear, descriptive title
    - Steps to reproduce
@@ -179,8 +179,6 @@ pytest --cov          # Coverage
 
 ## Questions?
 
-- Open a [Discussion](https://github.com/your-org/smartpothole-ai/discussions)
-- Join our community chat (if available)
-- Email: contribute@smartpothole.ai
+For general questions, use [GitHub Issues](https://github.com/AyushKr25/PaveGuard/issues). Follow [SECURITY.md](SECURITY.md) for private reports.
 
 Thank you for contributing to SmartPothole AI!

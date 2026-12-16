@@ -13,6 +13,7 @@ Usage (idempotent; safe to re-run):
 import argparse
 import sys
 import time
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def parse_args():
     ap.add_argument("--project", default="ml/training/runs")
     ap.add_argument("--name", default="pothole-detect-v2-xlarge")
     ap.add_argument("--cache", default="disk")
-    ap.add_argument("--log", default=r"C:\Users\ayush\AppData\Local\Temp\opencode\train-v2.log")
+    ap.add_argument("--log", default=str(Path(tempfile.gettempdir()) / "opencode" / "train-v2.log"))
     return ap.parse_args()
 
 
@@ -49,6 +50,7 @@ def norm_cache(v):
 
 def main():
     args = parse_args()
+    Path(args.log).parent.mkdir(parents=True, exist_ok=True)
     cache = norm_cache(args.cache)
     # Ultralytics 8.4 joins relative project paths onto runs/detect/ - always
     # pass an absolute project dir so save_dir is exactly what we expect.

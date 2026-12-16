@@ -2,6 +2,7 @@
 """Apply the role-escalation migration to the hosted Supabase project.
 
 Usage (PowerShell):
+  $env:SUPABASE_PROJECT_REF = '<project-ref>'
   $env:SUPABASE_MGMT_TOKEN = '<token>'
   python scripts/security/apply_pending_role_migration.py
   Remove-Item Env:SUPABASE_MGMT_TOKEN
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -22,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "supabase" / "migrations" / "20261211000001_prevent_profile_role_escalation.sql"
 PROBE = ROOT / "scripts" / "security" / "verify_role_escalation.py"
-REF = os.environ.get("SUPABASE_PROJECT_REF", "dtrujjdvgrfudcwesxam")
+REF = os.environ.get("SUPABASE_PROJECT_REF", "").strip()
 URL = f"https://api.supabase.com/v1/projects/{REF}/database/query"
 
 
@@ -60,6 +62,8 @@ def split_statements(sql: str):
 
 
 def run(token: str, statement: str) -> tuple[bool, str]:
+    if not re.fullmatch(r"[a-z0-9]{20}", REF):
+        return False, "Set SUPABASE_PROJECT_REF to the intended project reference before applying migrations."
     request = urllib.request.Request(
         URL,
         data=json.dumps({"query": statement}).encode(),
@@ -70,7 +74,7 @@ def run(token: str, statement: str) -> tuple[bool, str]:
         with urllib.request.urlopen(request, timeout=60) as response:
             return True, f"HTTP {response.status}"
     except urllib.error.HTTPError as error:
-        return False, error.read().decode(errors="ignore")[:300]
+        return False, f"Management API returned HTTP {error.code}"
 
 
 def main() -> int:
@@ -86,6 +90,9 @@ def main() -> int:
         print("No database changes were made.")
         return 0
 
+    if not REF:
+        print("Set SUPABASE_PROJECT_REF to select the target project.", file=sys.stderr)
+        return 2
     token = os.environ.get("SUPABASE_MGMT_TOKEN")
     if not token:
         print(

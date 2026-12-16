@@ -23,6 +23,29 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Private exports, browser state and local credentials
+*.p12
+*.pfx
+*.key
+*.jks
+*.kdbx
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+*.backup
+*.env
+.npmrc
+.netrc
+.pgpass
+playwright/.auth/
+playwright-report/
+test-results/
+storageState.json
+credentials.json
+service-account*.json
+supabase/backups/
+
 # Local env files
 .env
 .env.*

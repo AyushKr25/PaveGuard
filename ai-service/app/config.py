@@ -1,13 +1,17 @@
 from pydantic_settings import BaseSettings
 from pydantic import Field
 from typing import Optional, List
+from pathlib import Path
 import os
+
+# The service root is /app in Docker and a writable project folder on a new PC.
+SERVICE_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
     # Model Configuration
     model_provider: str = Field(default="ultralytics", alias="AI_MODEL_PROVIDER")
-    model_path: str = Field(default="/app/models/best.pt", alias="AI_MODEL_PATH")
+    model_path: str = Field(default=str(SERVICE_ROOT / "models/best.pt"), alias="AI_MODEL_PATH")
     model_type: str = Field(default="segmentation", alias="AI_MODEL_TYPE")
     model_version: str = Field(default="v1.0.0", alias="AI_MODEL_VERSION")
     model_task: str = Field(default="segment", alias="AI_MODEL_TASK")
@@ -45,7 +49,7 @@ class Settings(BaseSettings):
     track_min_confidence: float = Field(default=0.3, alias="TRACK_MIN_CONFIDENCE")
     
     # Severity Configuration
-    severity_config_path: str = Field(default="/app/config/severity_config.yaml", alias="SEVERITY_CONFIG_PATH")
+    severity_config_path: str = Field(default=str(SERVICE_ROOT / "config/severity_config.yaml"), alias="SEVERITY_CONFIG_PATH")
     
     # CORS
     cors_origins: List[str] = Field(default=["http://localhost:3000"], alias="AI_CORS_ORIGINS")
@@ -66,10 +70,10 @@ class Settings(BaseSettings):
     max_video_frames: int = Field(default=36_000, alias="AI_MAX_VIDEO_FRAMES")
     
     # Paths
-    models_dir: str = "/app/models"
-    config_dir: str = "/app/config"
-    temp_dir: str = "/app/temp"
-    uploads_dir: str = "/app/uploads"
+    models_dir: str = str(SERVICE_ROOT / "models")
+    config_dir: str = str(SERVICE_ROOT / "config")
+    temp_dir: str = str(SERVICE_ROOT / "temp")
+    uploads_dir: str = str(SERVICE_ROOT / "uploads")
     
     class Config:
         env_file = ".env"

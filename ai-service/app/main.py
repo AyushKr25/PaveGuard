@@ -65,7 +65,7 @@ async def lifespan(app: FastAPI):
     app.state.start_time = time.time()
     cv2.setNumThreads(1)
     # Initialize job manager
-    job_manager = JobManager()
+    job_manager = JobManager(storage_dir=str(Path(settings.temp_dir) / 'jobs'))
     
     # Initialize inference engine. The ONNX backend avoids importing PyTorch
     # and is intended for memory-constrained CPU production hosts.

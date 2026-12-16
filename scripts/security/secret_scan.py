@@ -27,6 +27,10 @@ MAX_FILE_SIZE = 4 * 1024 * 1024
 
 PATTERNS = [
     ("Supabase personal access token", re.compile(r"sbp_[a-f0-9]{40}")),
+    ("Supabase secret key", re.compile(r"\bsb_secret_[A-Za-z0-9_-]{20,}")),
+    ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{40,}")),
+    ("Render API key", re.compile(r"\brnd_[A-Za-z0-9_-]{24,}")),
+    ("Tokenized Render deploy URL", re.compile(r"api\.render\.com/deploy/[^\s?]+\?key=([a-zA-Z0-9_-]{12,})")),
     ("GitHub token", re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}")),
     ("AWS access key", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("Stripe live secret key", re.compile(r"sk_live_[0-9a-zA-Z]{24,}")),
@@ -35,7 +39,7 @@ PATTERNS = [
     ("Slack token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
     ("Private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("Confidential credential assignment", re.compile(
-        r"(?:SUPABASE_SERVICE_ROLE_KEY|AI_SERVICE_SECRET|INTERNAL_API_SECRET|DB_PASSWORD|CLIENT_SECRET|VERCEL_TOKEN|DOCKERHUB_TOKEN)\s*[:=]\s*['\"]?([^\s'\"#]{12,})"
+        r"(?:SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|SUPABASE_ACCESS_TOKEN|SUPABASE_MGMT_TOKEN|AI_SERVICE_SECRET|INTERNAL_API_SECRET|RENDER_API_KEY|DB_PASSWORD|CLIENT_SECRET|VERCEL_TOKEN|DOCKERHUB_TOKEN)\s*[:=]\s*['\"]?([^\s'\"#]{12,})"
     )),
 ]
 JWT_PATTERN = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
@@ -130,8 +134,8 @@ def tracked_files() -> list[str]:
     try:
         result = subprocess.run(["git", "ls-files"], cwd=ROOT, text=True, capture_output=True, check=False)
         return result.stdout.splitlines()
-    except OSError:
-        return []
+    except OSError as exc:
+        raise RuntimeError("Cannot verify tracked files without Git") from exc
 
 
 def history_findings(secrets: set[str]):
@@ -149,12 +153,12 @@ def history_findings(secrets: set[str]):
         for commit in revs:
             commits += 1
             diff = subprocess.run(
-                ["git", "show", "--format=fuller", "--no-ext-diff", "--no-color", commit],
+                ["git", "show", "--diff-merges=first-parent", "--format=fuller", "--no-ext-diff", "--no-color", commit],
                 cwd=ROOT, text=True, capture_output=True, errors="replace", check=False,
             ).stdout
             findings.extend(findings_in_text(diff, "<git-history>", secrets, commit=commit))
-    except OSError:
-        return 0, []
+    except OSError as exc:
+        raise RuntimeError("Cannot scan history without Git") from exc
     return commits, findings
 
 
@@ -174,9 +178,13 @@ def main():
 
     # A tracked .env file is a leak even if this scan finds no recognizable key.
     for rel in tracked_files():
-        name = Path(rel).name
-        if name.startswith(".env") and name != ".env.example":
+        name = Path(rel).name.lower()
+        if (name.startswith('.env') or name.endswith('.env')) and name != '.env.example':
             findings.append({"file": rel, "type": "Tracked environment file", "line": 0})
+        if name in {"credentials.json", "storagestate.json", ".netrc", ".pgpass"} or name.endswith(
+            (".p12", ".pfx", ".key", ".jks", ".kdbx", ".sql.gz", ".dump", ".backup")
+        ):
+            findings.append({"file": rel, "type": "Tracked credentials or private backup", "line": 0})
 
     history_commits = 0
     if scan_history:

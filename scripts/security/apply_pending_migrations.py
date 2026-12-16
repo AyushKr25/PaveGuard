@@ -2,6 +2,7 @@
 """Apply all pending PaveGuard security migrations to hosted Supabase.
 
 Usage (PowerShell):
+  $env:SUPABASE_PROJECT_REF = '<project-ref>'
   $env:SUPABASE_MGMT_TOKEN = '<token>'
   python scripts/security/apply_pending_migrations.py
   Remove-Item Env:SUPABASE_MGMT_TOKEN
@@ -57,6 +58,9 @@ def main() -> int:
         print(f"Dry run only: {total} statements across {len(prepared)} migrations; no changes made.")
         return 0
 
+    if not REF:
+        print("Set SUPABASE_PROJECT_REF to select the target project.", file=sys.stderr)
+        return 2
     token = os.environ.get("SUPABASE_MGMT_TOKEN")
     if not token:
         print(

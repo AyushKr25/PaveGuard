@@ -1,20 +1,19 @@
 # Production Deployment Runbook
 
-This is the complete, repeatable deployment path for PaveGuard. The hosted
-Supabase database is already migrated; deployment is the remaining work.
+PaveGuard runs on Render with a hosted Supabase database. Set the project reference explicitly before applying any new remote migrations. The hosted application already has the schema it needs.
 
 ## Architecture
 
 | Component | Platform | Notes |
 | --- | --- | --- |
-| Frontend (Next.js 14) | Railway or Render (full uploads), or Vercel | Railway/Render support 10 MB images and large videos. Vercel's default function body limit is 4.5 MB. |
+| Frontend (Next.js 16) | Railway or Render (full uploads), or Vercel | Railway/Render support 10 MB images and large videos. Vercel's default function body limit is 4.5 MB. |
 | AI service (FastAPI + YOLO) | Railway or Render (Docker) | CPU inference is supported. Model weights are downloaded at first boot. |
-| Database, Auth, Storage | Supabase (hosted) | Project `dtrujjdvgrfudcwesxam`; all migrations are applied. |
+| Database, Auth, Storage | Supabase (hosted) | Use the project reference for the intended environment. |
 | Model weights | GitHub Release asset or object storage | `best.onnx` is gitignored; never commit it. Production inference uses ONNX Runtime on CPU. |
 
 Before you start:
 
-1. Rotate the Supabase Management API token that was shared in chat.
+1. Keep management tokens in a private secret store. Revoke and replace any exposed credentials.
 2. Confirm the GitHub repository is public if you plan to use a GitHub
    Release asset for the model. A private repository's release assets require
    authentication and cannot be downloaded by the container.
@@ -128,7 +127,7 @@ Use this if video uploads or images larger than 4.5 MB matter.
 
 | Variable | Value |
 | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | `https://dtrujjdvgrfudcwesxam.supabase.co` |
+| `NEXT_PUBLIC_SUPABASE_URL` | `https://your-project.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | your Supabase publishable/anon key |
 | `NEXT_PUBLIC_AI_API_URL` | `/api/ai` |
 | `NEXT_PUBLIC_APP_URL` | `https://<frontend-domain>` (set after generating the domain) |

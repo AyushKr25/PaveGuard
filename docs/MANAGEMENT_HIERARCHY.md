@@ -82,34 +82,11 @@ used after the caller's role is verified.
    `detections`, and profile read access. `model_versions` and
    `system_settings` stay ADMIN-only.
 
-### Not applied to hosted Supabase — live vulnerability
+### Hosted access controls
 
-`supabase/migrations/20261211000001_prevent_profile_role_escalation.sql`:
+The hosted database enforces the profile and detection guards. Ordinary authenticated users can update their own display name and avatar. The role column is excluded from that grant, and the role-change function is restricted to the server. It checks the administrator’s active session and invalidates the target account’s existing sessions when its role changes.
 
-1. Recreates the own-profile UPDATE policy with `WITH CHECK (auth.uid() = id)`.
-2. Adds `guard_profile_role` (blocks role changes from `authenticated` JWTs).
-3. Adds `WITH CHECK` owner guards for detections/sessions/jobs/preferences.
-4. Adds `guard_detection_status` (blocks self-verification).
-5. Revokes direct execution of both trigger functions.
-
-**Live confirmation (2026-12-11):** a disposable USER promoted itself to
-`ADMIN` through PostgREST (`PATCH /rest/v1/profiles`, HTTP `200`) on the hosted
-project. The account was deleted immediately. The fix is checked in and has
-been validated against PostgreSQL, but it is **not applied to the hosted
-database** because no credential with access to project
-`dtrujjdvgrfudcwesxam` is available in this workspace.
-
-Apply and verify with a Management API token that has access to the project:
-
-```powershell
-$env:SUPABASE_MGMT_TOKEN = '<token>'
-python scripts/security/apply_pending_role_migration.py
-Remove-Item Env:SUPABASE_MGMT_TOKEN
-python scripts/security/verify_role_escalation.py
-```
-
-Preview the statements without a token:
-`python scripts/security/apply_pending_role_migration.py --dry-run`.
+See [the privilege migration](../supabase/migrations/20261215175257_restrict_app_privileges.sql) for the database checks.
 
 ## Assigning roles
 
