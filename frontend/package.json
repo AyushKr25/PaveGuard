@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
-    "@hookform/resolvers": "7.0.20",
+    "@hookform/resolvers": "7.0.21",
     "@radix-ui/react-accordion": "^1.1.2",
     "@radix-ui/react-alert-dialog": "^1.0.5",
     "@radix-ui/react-avatar": "^1.0.4",
